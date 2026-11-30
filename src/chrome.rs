@@ -636,6 +636,7 @@ mod tests {
             source_height: 3_000,
             format: ImageFormat::Jpeg,
             bgra: vec![0, 0, 0, 255],
+            fully_opaque: true,
         });
         let preview = Preview {
             content: String::new(),
@@ -664,6 +665,7 @@ mod tests {
             source_height: 600,
             format: ImageFormat::Svg,
             bgra: vec![0, 0, 0, 255],
+            fully_opaque: true,
         });
         let svg_preview = Preview {
             content: String::new(),
@@ -782,6 +784,7 @@ mod tests {
             source_height: 2,
             format: ImageFormat::Png,
             bgra: vec![0, 0, 0, 255],
+            fully_opaque: true,
         });
         let shown = Preview {
             content: String::new(),
@@ -905,6 +908,7 @@ mod tests {
             source_height: 792,
             format: ImageFormat::Pdf,
             bgra: vec![255, 255, 255, 255],
+            fully_opaque: true,
         });
         let preview = Preview {
             content: String::new(),

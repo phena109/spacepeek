@@ -159,7 +159,10 @@ pub fn checker_brush_origin(dest_left: i32, dest_top: i32, cell_px: i32) -> (i32
     if period <= 1 {
         return (0, 0);
     }
-    (brush_phase(dest_left, period), brush_phase(dest_top, period))
+    (
+        brush_phase(dest_left, period),
+        brush_phase(dest_top, period),
+    )
 }
 
 /// Where the pattern is filled: the image destination clipped to the body.
@@ -233,9 +236,7 @@ pub fn straight_rgba_to_bgra(
 /// blend cannot add leftover colour. Every sample at 255 is
 /// [`ImageOpacity::FullyOpaque`]; an empty buffer is too, because there is
 /// no transparent sample.
-pub fn premultiplied_rgba_to_bgra(
-    rgba: &[u8],
-) -> Result<(Vec<u8>, ImageOpacity), PixelPackError> {
+pub fn premultiplied_rgba_to_bgra(rgba: &[u8]) -> Result<(Vec<u8>, ImageOpacity), PixelPackError> {
     if rgba.len() % 4 != 0 {
         return Err(PixelPackError);
     }
@@ -473,8 +474,7 @@ mod tests {
     #[test]
     fn straight_pixels_skip_the_scan_when_there_is_no_alpha() {
         // Alpha byte is 0, but the source format has no alpha channel.
-        let (bgra, opacity) =
-            straight_rgba_to_bgra(&[10, 20, 30, 0, 1, 2, 3, 0], false).unwrap();
+        let (bgra, opacity) = straight_rgba_to_bgra(&[10, 20, 30, 0, 1, 2, 3, 0], false).unwrap();
         assert_eq!(opacity, ImageOpacity::NoAlpha);
         assert!(opacity.skips_checkerboard());
         assert_eq!(bgra, vec![30, 20, 10, 255, 3, 2, 1, 255]);
@@ -502,12 +502,12 @@ mod tests {
         assert_eq!(opacity, ImageOpacity::HasTransparency);
         assert!(!opacity.skips_checkerboard());
         assert_eq!(premultiply_channel(255, 128), 128);
-        assert_eq!(
-            bgra,
-            vec![255, 0, 0, 255, 0, 0, 0, 0, 128, 0, 0, 128]
-        );
+        assert_eq!(bgra, vec![255, 0, 0, 255, 0, 0, 0, 0, 128, 0, 0, 128]);
         assert_eq!(straight_rgba_to_bgra(&[1, 2, 3], true), Err(PixelPackError));
-        assert_eq!(straight_rgba_to_bgra(&[1, 2, 3], false), Err(PixelPackError));
+        assert_eq!(
+            straight_rgba_to_bgra(&[1, 2, 3], false),
+            Err(PixelPackError)
+        );
     }
 
     #[test]
@@ -517,8 +517,7 @@ mod tests {
         assert_eq!(opaque, vec![30, 20, 10, 255]);
         // Stored colour is already multiplied. Do not multiply again.
         // Leftover RGB on a clear pixel is dropped.
-        let (mixed, opacity) =
-            premultiplied_rgba_to_bgra(&[0, 0, 128, 128, 9, 8, 7, 0]).unwrap();
+        let (mixed, opacity) = premultiplied_rgba_to_bgra(&[0, 0, 128, 128, 9, 8, 7, 0]).unwrap();
         assert_eq!(opacity, ImageOpacity::HasTransparency);
         assert_eq!(mixed, vec![128, 0, 0, 128, 0, 0, 0, 0]);
         let (empty, opacity) = premultiplied_rgba_to_bgra(&[]).unwrap();

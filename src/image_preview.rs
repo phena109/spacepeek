@@ -9,6 +9,7 @@
 use std::cmp::Ordering;
 use std::io::Cursor;
 
+use crate::checkerboard::straight_rgba_to_bgra;
 use crate::geometry::{effective_dpi, PxRect, BASE_DPI};
 use crate::preview::{format_compact_size, format_grouped};
 
@@ -125,8 +126,15 @@ impl Default for ImageLimits {
     }
 }
 
-/// Decoded bitmap. Pixels are top-down, 4 bytes each, BGRA, alpha composited
-/// onto white so the buffer is opaque.
+/// Decoded bitmap. Pixels are top-down, 4 bytes each, BGRA.
+///
+/// [`Self::fully_opaque`] is decided once here (or by the SVG raster, or by
+/// the PDF pack). Paint does not scan the buffer again. When the flag is set,
+/// every alpha byte is 255 and the colour is the source colour, so the
+/// existing `StretchDIBits` path draws it and the checkerboard is skipped.
+/// When the flag is clear, the buffer is premultiplied and at least one
+/// sample has alpha below 255. Paint fills the destination with the grid and
+/// blends this buffer over it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DecodedImage {
     /// Stored width after a possible downscale.
@@ -139,6 +147,8 @@ pub struct DecodedImage {
     pub source_height: u32,
     pub format: ImageFormat,
     pub bgra: Vec<u8>,
+    /// No alpha channel, or every alpha sample is 255. Set at decode time.
+    pub fully_opaque: bool,
 }
 
 /// Why an image was not previewed.
@@ -349,6 +359,9 @@ pub fn decode_image(
         .decode()
         .map_err(|err| classify_decode_error(err, width, height))?;
 
+    // `has_alpha` is the container's channel, not "some pixel is clear".
+    // JPEG, 24-bit BMP, and RGB PNG skip the per-pixel opacity scan.
+    let has_alpha = decoded.has_alpha();
     let rgba = decoded.into_rgba8();
     let source_width = rgba.width();
     let source_height = rgba.height();
@@ -379,7 +392,8 @@ pub fn decode_image(
     } else {
         image::imageops::resize(&rgba, out_w, out_h, image::imageops::FilterType::Triangle)
     };
-    let bgra = composite_bgra_on_white(rgba.as_raw())?;
+    let (bgra, opacity) =
+        straight_rgba_to_bgra(rgba.as_raw(), has_alpha).map_err(|_| ImageError::Corrupt)?;
     let stored = u64::from(rgba.width()) * u64::from(rgba.height()) * 4;
     if bgra.len() as u64 != stored {
         return Err(ImageError::Corrupt);
@@ -391,6 +405,7 @@ pub fn decode_image(
         source_height,
         format,
         bgra,
+        fully_opaque: opacity.skips_checkerboard(),
     })
 }
 
@@ -744,31 +759,6 @@ fn classify_decode_error(err: image::ImageError, width: u32, height: u32) -> Ima
     }
 }
 
-/// Straight RGBA onto white, written B, G, R, 255.
-fn composite_bgra_on_white(rgba: &[u8]) -> Result<Vec<u8>, ImageError> {
-    if rgba.len() % 4 != 0 {
-        return Err(ImageError::Corrupt);
-    }
-    let mut bgra = Vec::with_capacity(rgba.len());
-    for px in rgba.chunks_exact(4) {
-        let alpha = px[3];
-        bgra.push(over_white(px[2], alpha));
-        bgra.push(over_white(px[1], alpha));
-        bgra.push(over_white(px[0], alpha));
-        bgra.push(255);
-    }
-    Ok(bgra)
-}
-
-/// `src` over white. Half-up rounding, and an opaque pixel stays itself.
-fn over_white(channel: u8, alpha: u8) -> u8 {
-    let channel = u32::from(channel);
-    let alpha = u32::from(alpha);
-    let inv = 255 - alpha;
-    let mixed = (channel * alpha + 255 * inv + 127) / 255;
-    u8::try_from(mixed).unwrap_or(255)
-}
-
 /// Header details such as `1.2 MB · 4,000 × 3,000 · JPEG`.
 ///
 /// The dimensions are the source size, before any downscale. The size uses
@@ -942,26 +932,36 @@ mod tests {
         assert_eq!((decoded.width, decoded.height), (2, 2));
         assert_eq!((decoded.source_width, decoded.source_height), (2, 2));
         assert_eq!(decoded.bgra, [30, 20, 10, 255].repeat(4));
+        assert!(decoded.fully_opaque);
     }
 
     #[test]
-    fn rgba_png_composites_onto_white_in_bgra_order() {
+    fn rgba_png_that_is_fully_opaque_skips_the_backdrop() {
+        let png = rgba_png(1, 1, &[10, 20, 30, 255]);
+        let decoded = decode_image(&png, ImageFormat::Png, &limits()).unwrap();
+        assert!(decoded.fully_opaque);
+        assert_eq!(decoded.bgra, vec![30, 20, 10, 255]);
+    }
+
+    #[test]
+    fn rgba_png_keeps_premultiplied_bgra_when_it_has_transparency() {
         // Opaque blue, fully transparent blue, and blue at alpha 128.
         let png = rgba_png(
             3,
             1,
             &[
                 0, 0, 255, 255, // blue
-                0, 0, 255, 0, // transparent → white
-                0, 0, 255, 128, // half blue over white
+                0, 0, 255, 0, // transparent
+                0, 0, 255, 128, // half blue, premultiplied
             ],
         );
         let decoded = decode_image(&png, ImageFormat::Png, &limits()).unwrap();
+        assert!(!decoded.fully_opaque);
         assert_eq!(
             decoded.bgra,
             vec![
                 255, 0, 0, 255, // B, G, R, A
-                255, 255, 255, 255, 255, 127, 127, 255,
+                0, 0, 0, 0, 128, 0, 0, 128,
             ]
         );
     }
@@ -984,6 +984,7 @@ mod tests {
         assert!(px[1] < 50, "green {}", px[1]);
         assert!(px[0] < 60, "blue {}", px[0]);
         assert_eq!(px[3], 255);
+        assert!(decoded.fully_opaque);
     }
 
     #[test]
@@ -1002,6 +1003,7 @@ mod tests {
         assert_eq!((decoded.source_width, decoded.source_height), (32, 16));
         assert_eq!((decoded.width, decoded.height), (8, 4));
         assert_eq!(decoded.bgra.len(), 8 * 4 * 4);
+        assert!(decoded.fully_opaque);
         assert!(decoded.bgra.chunks_exact(4).all(|px| px[3] == 255));
         // Green from the source survives the triangle filter.
         assert!(decoded.bgra[1] > 100, "green {}", decoded.bgra[1]);
@@ -1172,6 +1174,7 @@ mod tests {
             source_height: 3_000,
             format: ImageFormat::Jpeg,
             bgra: vec![],
+            fully_opaque: true,
         };
         assert_eq!(
             format_image_details(1_258_291, &jpeg),
@@ -1184,6 +1187,7 @@ mod tests {
             source_height: 8,
             format: ImageFormat::Png,
             bgra: vec![],
+            fully_opaque: true,
         };
         assert_eq!(format_image_details(512, &png), "512 B · 8 × 8 · PNG");
         assert_eq!(format_image_details(0, &png), "0 B · 8 × 8 · PNG");
@@ -1521,6 +1525,7 @@ mod tests {
         assert_eq!((decoded.width, decoded.height), (2, 2));
         assert_eq!((decoded.source_width, decoded.source_height), (2, 2));
         assert_eq!(decoded.bgra, [30, 20, 10, 255].repeat(4));
+        assert!(decoded.fully_opaque);
     }
 
     #[test]
@@ -1552,8 +1557,9 @@ mod tests {
         assert_eq!(decoded.format, ImageFormat::WebP);
         assert_eq!((decoded.source_width, decoded.source_height), (2, 1));
         assert_eq!((decoded.width, decoded.height), (2, 1));
-        // Opaque blue, then blue at alpha 128 over white. Same mix as the PNG path.
-        assert_eq!(decoded.bgra, vec![255, 0, 0, 255, 255, 127, 127, 255]);
+        // Opaque blue, then blue at alpha 128 premultiplied. Same mix as the PNG path.
+        assert!(!decoded.fully_opaque);
+        assert_eq!(decoded.bgra, vec![255, 0, 0, 255, 128, 0, 0, 128]);
     }
 
     #[test]
@@ -1570,6 +1576,7 @@ mod tests {
             assert_eq!((decoded.source_width, decoded.source_height), (2, 2));
             assert_eq!((decoded.width, decoded.height), (2, 2));
             // Red, written BGRA. The 1×1 blue frame was not the one selected.
+            assert!(decoded.fully_opaque);
             assert_eq!(decoded.bgra, [0, 0, 255, 255].repeat(4));
         }
 
@@ -1579,6 +1586,7 @@ mod tests {
         };
         let decoded = decode_image(&large_first, ImageFormat::Ico, &by_side).unwrap();
         assert_eq!((decoded.source_width, decoded.source_height), (1, 1));
+        assert!(decoded.fully_opaque);
         assert_eq!(decoded.bgra, vec![255, 0, 0, 255]);
 
         let by_pixels = ImageLimits {

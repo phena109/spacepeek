@@ -2914,6 +2914,7 @@ mod win {
                 source_height: slot.source_height,
                 format: ImageFormat::Svg,
                 bgra: image.bgra,
+                fully_opaque: image.fully_opaque,
             });
             Ok(std::mem::replace(slot, next))
         });

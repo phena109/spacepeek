@@ -5,6 +5,7 @@
 pub const VERSION: &str = env!("SPACEPEEK_VERSION");
 
 pub mod balloon;
+pub mod checkerboard;
 pub mod chrome;
 pub mod cli;
 pub mod dialog;
@@ -27,6 +28,12 @@ pub mod svg_zoom;
 pub use balloon::{
     copy_utf16_z, interpret_dword_flag, should_show_first_run_balloon, BALLOON_BODY,
     BALLOON_TIMEOUT_MS, BALLOON_TITLE, FIRST_RUN_SHOWN, FIRST_RUN_SUBKEY, FIRST_RUN_VALUE_NAME,
+};
+pub use checkerboard::{
+    checker_brush_origin, checker_cell_px, checker_color_at, checker_pattern_mid_rects,
+    checker_pattern_side_px, checkerboard_bounds, premultiplied_rgba_to_bgra, premultiply_channel,
+    show_checkerboard, straight_rgba_to_bgra, ImageOpacity, PixelPackError, PreviewSurface, Rgb,
+    CHECKER_CELL_LOGICAL_PX, CHECKER_LIGHT, CHECKER_MID,
 };
 pub use chrome::{
     chrome_for_error, chrome_for_text, close_button_bounds, double_click_action, hit_test,
