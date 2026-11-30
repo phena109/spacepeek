@@ -47,20 +47,19 @@ mod win {
     use spacepeek::{
         accept_shell_icon_result, apply_image_command, center_anchored_size, checker_brush_origin,
         checker_cell_px, checker_pattern_mid_rects, checker_pattern_side_px, checkerboard_bounds,
-        choose_selected,
-        chrome_for_error, chrome_for_text, classify_shell_surface, classify_typeahead_vk,
-        close_button_bounds, copy_utf16_z, decide_hook_key, double_click_action, effective_dpi,
-        fallback_type_name, folder_from_address_text, gate_show, hit_test, hook_key_from_vk,
-        icon_inflight_timed_out, icon_mask_stride, icon_spawn_decision, image_view_rect,
-        interpret_dword_flag, is_desktop_host_class, is_selection_pointer_message, large_icon_px,
-        layout_shell_icon_message, load_text_preview, min_physical_size, nav_reload_remaining,
-        nonempty_path, pack_screen_point, parse_command, place_preview, pointer_over_close,
-        preview_error_from_pdf, preview_from_page, preview_text, reconcile_image_view,
-        reset_for_new_image, resolve_dialog_item, scaled_close_width, scaled_detail_font,
-        scaled_font_height, scaled_header_font, scaled_header_height, scaled_header_pad,
-        session_phase, shell_icon_gap_px, shell_icon_min_px, shell_icon_pixel_size_ok,
-        shell_icon_px, shell_icon_size_still_wanted, shell_image_list_id, should_fetch_shell_icon,
-        should_keep_shell_icon_pixels, should_reload_after_pointer,
+        choose_selected, chrome_for_error, chrome_for_text, classify_shell_surface,
+        classify_typeahead_vk, close_button_bounds, copy_utf16_z, decide_hook_key,
+        double_click_action, effective_dpi, fallback_type_name, folder_from_address_text,
+        gate_show, hit_test, hook_key_from_vk, icon_inflight_timed_out, icon_mask_stride,
+        icon_spawn_decision, image_view_rect, interpret_dword_flag, is_desktop_host_class,
+        is_selection_pointer_message, large_icon_px, layout_shell_icon_message, load_text_preview,
+        min_physical_size, nav_reload_remaining, nonempty_path, pack_screen_point, parse_command,
+        place_preview, pointer_over_close, preview_error_from_pdf, preview_from_page, preview_text,
+        reconcile_image_view, reset_for_new_image, resolve_dialog_item, scaled_close_width,
+        scaled_detail_font, scaled_font_height, scaled_header_font, scaled_header_height,
+        scaled_header_pad, session_phase, shell_icon_gap_px, shell_icon_min_px,
+        shell_icon_pixel_size_ok, shell_icon_px, shell_icon_size_still_wanted, shell_image_list_id,
+        should_fetch_shell_icon, should_keep_shell_icon_pixels, should_reload_after_pointer,
         should_reload_after_shell_event, should_request_shell_icon, should_show_first_run_balloon,
         small_icon_px, step, svg_sharp_max_pixels, svg_target_from_opening, tick_elapsed_ms,
         typeahead_for_decision, typeahead_window_ms, unpack_screen_point, wheel_scroll_dy,
@@ -73,8 +72,7 @@ mod win {
         SizeGrip, SizeMemory, SvgLimits, SvgTarget, SvgZoomEffect, SvgZoomEvent, SvgZoomSession,
         SvgZoomSnap, TrackedKey, Typeahead, TypeaheadKey, WindowKind, ZoomHold, ZoomKey, ZoomOp,
         BALLOON_BODY, BALLOON_TIMEOUT_MS, BALLOON_TITLE, CHECKER_LIGHT, CHECKER_MID, CLASS_CABINET,
-        CLASS_DIALOG,
-        CLASS_PROGMAN, CLASS_WORKERW, DESKTOP_SELECTION_TIMEOUT_MS, FIRST_RUN_SHOWN,
+        CLASS_DIALOG, CLASS_PROGMAN, CLASS_WORKERW, DESKTOP_SELECTION_TIMEOUT_MS, FIRST_RUN_SHOWN,
         FIRST_RUN_SUBKEY, FIRST_RUN_VALUE_NAME, ICON_RESOURCE_ID, NAV_RELOAD_DELAY_MS,
         SHELL_ICON_TIMEOUT_MS, SHELL_ICON_WORKER_CAP, SVG_MAX_FILE_BYTES, VERSION,
     };
@@ -90,19 +88,17 @@ mod win {
     use windows::Win32::Graphics::Gdi::{
         AlphaBlend, BeginPaint, BitBlt, ClientToScreen, CreateCompatibleBitmap, CreateCompatibleDC,
         CreateDIBSection, CreateFontW, CreatePatternBrush, CreatePen, CreateSolidBrush, DeleteDC,
-        DeleteObject,
-        DrawTextW, EndPaint, ExcludeClipRect, FillRect, GetDC, GetDIBits, GetMonitorInfoW,
-        GetObjectW, GetSysColorBrush, GetTextFaceW, IntersectClipRect, InvalidateRect,
-        MonitorFromPoint, MonitorFromWindow, ReleaseDC, RestoreDC, RoundRect, SaveDC,
-        ScreenToClient, SelectObject, SetBkMode, SetBrushOrgEx, SetStretchBltMode, SetTextColor,
-        UnrealizeObject,
-        StretchDIBits, AC_SRC_ALPHA, AC_SRC_OVER, BITMAP, BITMAPINFO, BITMAPINFOHEADER, BI_RGB,
-        BLENDFUNCTION, CLEARTYPE_QUALITY, COLOR_WINDOW, DEFAULT_CHARSET, DIB_RGB_COLORS,
-        DRAW_TEXT_FORMAT, DT_CALCRECT, DT_CENTER, DT_END_ELLIPSIS, DT_NOPREFIX, DT_SINGLELINE,
-        DT_VCENTER, DT_WORDBREAK, FF_MODERN, FF_SWISS, FIXED_PITCH, FW_NORMAL, FW_SEMIBOLD,
-        HALFTONE, HBITMAP, HBRUSH, HDC, HFONT, HGDIOBJ, MONITORINFO, MONITOR_DEFAULTTONEAREST,
-        PAINTSTRUCT,
-        PS_SOLID, RGBQUAD, SRCCOPY, TRANSPARENT, VARIABLE_PITCH,
+        DeleteObject, DrawTextW, EndPaint, ExcludeClipRect, FillRect, GetDC, GetDIBits,
+        GetMonitorInfoW, GetObjectW, GetSysColorBrush, GetTextFaceW, IntersectClipRect,
+        InvalidateRect, MonitorFromPoint, MonitorFromWindow, ReleaseDC, RestoreDC, RoundRect,
+        SaveDC, ScreenToClient, SelectObject, SetBkMode, SetBrushOrgEx, SetStretchBltMode,
+        SetTextColor, StretchDIBits, UnrealizeObject, AC_SRC_ALPHA, AC_SRC_OVER, BITMAP,
+        BITMAPINFO, BITMAPINFOHEADER, BI_RGB, BLENDFUNCTION, CLEARTYPE_QUALITY, COLOR_WINDOW,
+        DEFAULT_CHARSET, DIB_RGB_COLORS, DRAW_TEXT_FORMAT, DT_CALCRECT, DT_CENTER, DT_END_ELLIPSIS,
+        DT_NOPREFIX, DT_SINGLELINE, DT_VCENTER, DT_WORDBREAK, FF_MODERN, FF_SWISS, FIXED_PITCH,
+        FW_NORMAL, FW_SEMIBOLD, HALFTONE, HBITMAP, HBRUSH, HDC, HFONT, HGDIOBJ, MONITORINFO,
+        MONITOR_DEFAULTTONEAREST, PAINTSTRUCT, PS_SOLID, RGBQUAD, SRCCOPY, TRANSPARENT,
+        VARIABLE_PITCH,
     };
     use windows::Win32::Storage::FileSystem::{FILE_ATTRIBUTE_NORMAL, WIN32_FIND_DATAW};
     use windows::Win32::System::Com::{
@@ -461,10 +457,11 @@ mod win {
     }
 
     /// Source for `AlphaBlend` of one transparent image. The DIB stays
-    /// selected into `mem` until the cache is dropped.
+    /// selected into `mem` until the cache is dropped. The `Arc` is held so
+    /// a later picture cannot reuse the same allocation address and match a
+    /// stale cache entry.
     struct ImageBlend {
-        /// Address of the `DecodedImage` this DIB was built from.
-        key: usize,
+        image: Arc<DecodedImage>,
         mem: HDC,
         dib: HBITMAP,
         previous: HGDIOBJ,
@@ -5680,11 +5677,12 @@ mod win {
             SourceConstantAlpha: 255,
             AlphaFormat: AC_SRC_ALPHA as u8,
         };
+        // `AlphaBlend` returns `BOOL`, not `Result`.
         unsafe {
             AlphaBlend(
                 dc, dest.left, dest.top, dest_w, dest_h, mem, 0, 0, src_w, src_h, blend,
             )
-            .is_ok()
+            .as_bool()
         }
     }
 
@@ -5705,7 +5703,7 @@ mod win {
             return Some((brush, cell));
         }
         let built = create_checker_brush(dc, cell)?;
-        let previous = with_app_mut(|app| std::mem::replace(&mut app.checker, Some(built)));
+        let previous = with_app_mut(|app| app.checker.replace(built));
         if let Some(previous) = previous {
             delete_checker_brush(previous);
         }
@@ -5730,6 +5728,11 @@ mod win {
                 return None;
             }
             let previous = SelectObject(mem, bitmap);
+            if previous.is_invalid() {
+                let _ = DeleteObject(bitmap);
+                let _ = DeleteDC(mem);
+                return None;
+            }
             fill_rect(
                 mem,
                 &RECT {
@@ -5752,9 +5755,7 @@ mod win {
                     rgb_of(CHECKER_MID),
                 );
             }
-            if !previous.is_invalid() {
-                let _ = SelectObject(mem, previous);
-            }
+            let _ = SelectObject(mem, previous);
             let _ = DeleteDC(mem);
             let brush = CreatePatternBrush(bitmap);
             if brush.is_invalid() {
@@ -5788,27 +5789,26 @@ mod win {
     }
 
     fn image_blend_source(dc: HDC, image: &Arc<DecodedImage>) -> Option<(HDC, i32, i32)> {
-        let key = Arc::as_ptr(image) as usize;
         let cached = with_app(|app| {
             app.image_blend.as_ref().and_then(|blend| {
-                if blend.key == key && !blend.mem.is_invalid() {
+                if Arc::ptr_eq(&blend.image, image) && !blend.mem.is_invalid() {
                     Some((blend.mem, blend.width, blend.height))
                 } else {
                     None
                 }
             })
         });
-        if cached.is_some() {
-            return cached;
+        if let Some(cached) = cached {
+            return Some(cached);
         }
-        let created = create_image_blend(dc, image, key)?;
-        let previous = with_app_mut(|app| std::mem::replace(&mut app.image_blend, Some(created)));
+        let created = create_image_blend(dc, image)?;
+        let previous = with_app_mut(|app| app.image_blend.replace(created));
         if let Some(previous) = previous {
             delete_image_blend(previous);
         }
         with_app(|app| {
             app.image_blend.as_ref().and_then(|blend| {
-                if blend.key == key && !blend.mem.is_invalid() {
+                if Arc::ptr_eq(&blend.image, image) && !blend.mem.is_invalid() {
                     Some((blend.mem, blend.width, blend.height))
                 } else {
                     None
@@ -5817,13 +5817,15 @@ mod win {
         })
     }
 
-    fn create_image_blend(dc: HDC, image: &DecodedImage, key: usize) -> Option<ImageBlend> {
+    fn create_image_blend(dc: HDC, image: &Arc<DecodedImage>) -> Option<ImageBlend> {
         let src_w = i32::try_from(image.width).ok()?;
         let src_h = i32::try_from(image.height).ok()?;
         if src_w <= 0 || src_h <= 0 {
             return None;
         }
-        let nbytes = (src_w as usize).checked_mul(src_h as usize)?.checked_mul(4)?;
+        let nbytes = (src_w as usize)
+            .checked_mul(src_h as usize)?
+            .checked_mul(4)?;
         if image.bgra.len() < nbytes {
             return None;
         }
@@ -5863,8 +5865,13 @@ mod win {
             };
             std::ptr::copy_nonoverlapping(image.bgra.as_ptr(), bits.cast::<u8>(), nbytes);
             let previous = SelectObject(mem, dib);
+            if previous.is_invalid() {
+                let _ = DeleteObject(dib);
+                let _ = DeleteDC(mem);
+                return None;
+            }
             Some(ImageBlend {
-                key,
+                image: Arc::clone(image),
                 mem,
                 dib,
                 previous,
@@ -5895,7 +5902,11 @@ mod win {
     }
 
     fn rgb_of(colour: spacepeek::Rgb) -> COLORREF {
-        rgb(u32::from(colour.r), u32::from(colour.g), u32::from(colour.b))
+        rgb(
+            u32::from(colour.r),
+            u32::from(colour.g),
+            u32::from(colour.b),
+        )
     }
 
     fn paint_message(dc: HDC, message: &str, area: RECT, font: HFONT) {
