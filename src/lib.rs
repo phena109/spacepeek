@@ -7,6 +7,7 @@ pub const VERSION: &str = env!("SPACEPEEK_VERSION");
 pub mod balloon;
 pub mod chrome;
 pub mod cli;
+pub mod dialog;
 pub mod geometry;
 pub mod icon;
 pub mod image_preview;
@@ -34,6 +35,10 @@ pub use chrome::{
     HeaderText, HitZone, LogicalSize, Presented, SizeMemory, WindowKind,
 };
 pub use cli::{parse_command, Command};
+pub use dialog::{
+    folder_from_address_text, resolve_dialog_item, resolve_dialog_item_limited,
+    DIALOG_DIR_SCAN_CAP,
+};
 pub use geometry::{
     center_anchored_size, effective_dpi, place_preview, preview_placement, scaled_font_height,
     scaled_preview_size, Placement, PxRect, PxSize, SizeGrip, LOGICAL_FONT_HEIGHT,
@@ -56,7 +61,8 @@ pub use keys::{
     wheel_scroll_dy, DesktopSelection, EscAction, EscQuery, FocusContext, HookContext,
     HookDecision, HookKey, KeyPhase, Modifiers, NavKey, RepeatFilter, ScrollHold, ScrollOp,
     SessionPhase, ShellSurface, TrackedKey, Typeahead, TypeaheadKey, ZoomHold, ZoomKey, ZoomOp,
-    CLASS_CABINET, CLASS_DEF_VIEW, CLASS_DESKTOP_LIST, CLASS_EDIT, CLASS_EXPLORER_LIST,
+    CLASS_CABINET, CLASS_DEF_VIEW, CLASS_DESKTOP_LIST, CLASS_DIALOG, CLASS_EDIT,
+    CLASS_EXPLORER_LIST,
     CLASS_PREVIEW, CLASS_PROGMAN, CLASS_TASKBAR, CLASS_WORKERW, DESKTOP_LIST_TITLE,
     DESKTOP_SELECTION_TIMEOUT_MS, NAV_RELOAD_DELAY_MS,
 };

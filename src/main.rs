@@ -52,7 +52,8 @@ mod win {
         icon_mask_stride, icon_spawn_decision, image_view_rect, interpret_dword_flag,
         is_desktop_host_class, is_selection_pointer_message, large_icon_px,
         layout_shell_icon_message, load_text_preview, min_physical_size, nav_reload_remaining,
-        nonempty_path, pack_screen_point, parse_command, place_preview, pointer_over_close,
+        folder_from_address_text, nonempty_path, pack_screen_point, parse_command, place_preview,
+        pointer_over_close, resolve_dialog_item,
         preview_error_from_pdf, preview_from_page, preview_text, reconcile_image_view,
         reset_for_new_image, scaled_close_width, scaled_detail_font, scaled_font_height,
         scaled_header_font, scaled_header_height, scaled_header_pad, session_phase,
@@ -70,14 +71,16 @@ mod win {
         SelectionTarget, SessionPhase, ShellIconPixels, ShellSurface, ShowGate, ShowOutcome,
         SizeGrip, SizeMemory, SvgLimits, SvgTarget, SvgZoomEffect, SvgZoomEvent, SvgZoomSession,
         SvgZoomSnap, TrackedKey, Typeahead, TypeaheadKey, WindowKind, ZoomHold, ZoomKey, ZoomOp,
-        BALLOON_BODY, BALLOON_TIMEOUT_MS, BALLOON_TITLE, CLASS_CABINET, CLASS_PROGMAN,
+        BALLOON_BODY, BALLOON_TIMEOUT_MS, BALLOON_TITLE, CLASS_CABINET, CLASS_DIALOG,
+        CLASS_PROGMAN,
         CLASS_WORKERW, DESKTOP_SELECTION_TIMEOUT_MS, FIRST_RUN_SHOWN, FIRST_RUN_SUBKEY,
         FIRST_RUN_VALUE_NAME, ICON_RESOURCE_ID, NAV_RELOAD_DELAY_MS, SHELL_ICON_TIMEOUT_MS,
         SHELL_ICON_WORKER_CAP, SVG_MAX_FILE_BYTES, VERSION,
     };
-    use windows::core::{w, Interface, PCWSTR, VARIANT};
+    use windows::core::{w, BSTR, Interface, PCWSTR, VARIANT};
     use windows::Win32::Foundation::{
-        CloseHandle, GetLastError, SetLastError, COLORREF, ERROR_ALREADY_EXISTS, ERROR_SUCCESS,
+        CloseHandle, GetLastError, SetLastError, BOOL, COLORREF, ERROR_ALREADY_EXISTS,
+        ERROR_SUCCESS,
         E_FAIL, FILETIME, HANDLE, HINSTANCE, HMODULE, HWND, LPARAM, LRESULT, POINT, RECT, SIZE,
         SYSTEMTIME, WPARAM,
     };
@@ -116,7 +119,13 @@ mod win {
     use windows::Win32::System::Threading::{AttachThreadInput, CreateMutexW, GetCurrentThreadId};
     use windows::Win32::System::Time::{FileTimeToSystemTime, SystemTimeToTzSpecificLocalTime};
     use windows::Win32::System::WinRT::{RoInitialize, RO_INIT_MULTITHREADED};
-    use windows::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVENTHOOK};
+    use windows::Win32::UI::Accessibility::{
+        CUIAutomation, IUIAutomation, IUIAutomation2, IUIAutomationElement,
+        IUIAutomationSelectionItemPattern, IUIAutomationSelectionPattern, SetWinEventHook,
+        TreeScope_Descendants, UnhookWinEvent, UIA_ControlTypePropertyId, UIA_ListControlTypeId,
+        UIA_ListItemControlTypeId, UIA_SelectionItemPatternId, UIA_SelectionPatternId,
+        HWINEVENTHOOK,
+    };
     use windows::Win32::UI::Controls::RichEdit::{
         EDITSTREAM, EM_AUTOURLDETECT, EM_EXLIMITTEXT, EM_HIDESELECTION, EM_SETBKGNDCOLOR,
         EM_SETEVENTMASK, EM_SETTARGETDEVICE, EM_STREAMIN, MSFTEDIT_CLASS, SFF_PLAINRTF, SF_RTF,
@@ -132,9 +141,10 @@ mod win {
         MDT_EFFECTIVE_DPI,
     };
     use windows::Win32::UI::Input::KeyboardAndMouse::{
-        GetAsyncKeyState, GetCapture, GetDoubleClickTime, GetFocus, ReleaseCapture, SetCapture,
-        SetFocus, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT, VIRTUAL_KEY, VK_CONTROL, VK_ESCAPE,
-        VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT,
+        GetAsyncKeyState, GetCapture, GetDoubleClickTime, GetFocus, ReleaseCapture, SendInput,
+        SetCapture, SetFocus, TrackMouseEvent, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT,
+        KEYBD_EVENT_FLAGS, KEYEVENTF_KEYUP, TME_LEAVE, TRACKMOUSEEVENT, VIRTUAL_KEY, VK_CONTROL,
+        VK_ESCAPE, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT, VK_SPACE,
     };
     use windows::Win32::UI::Shell::Common::ITEMIDLIST;
     use windows::Win32::UI::Shell::{
@@ -152,9 +162,10 @@ mod win {
     use windows::Win32::UI::WindowsAndMessaging::{
         AppendMenuW, BringWindowToTop, CallNextHookEx, CallWindowProcW, CreatePopupMenu,
         CreateWindowExW, DefWindowProcW, DestroyIcon, DestroyMenu, DestroyWindow, DispatchMessageW,
-        FindWindowExW, FindWindowW, GetAncestor, GetClassNameW, GetClientRect, GetCursorPos,
-        GetForegroundWindow, GetGUIThreadInfo, GetIconInfo, GetMessageW, GetParent,
-        GetSystemMetrics, GetWindowRect, GetWindowTextW, GetWindowThreadProcessId, HideCaret,
+        EnumChildWindows, FindWindowExW, FindWindowW, GetAncestor, GetClassNameW, GetClientRect,
+        GetCursorPos, GetForegroundWindow, GetGUIThreadInfo, GetIconInfo, GetMessageW, GetParent,
+        GetSystemMetrics, GetWindowRect, GetWindowTextLengthW, GetWindowTextW,
+        GetWindowThreadProcessId, HideCaret,
         IsWindow, IsWindowVisible, KillTimer, LoadCursorW, LoadImageW, MessageBoxW, MoveWindow,
         PeekMessageW, PostMessageW, PostQuitMessage, PostThreadMessageW, RegisterClassExW,
         RegisterWindowMessageW, SendMessageTimeoutW, SendMessageW, SetClassLongPtrW,
@@ -185,6 +196,15 @@ mod win {
     };
 
     const PREVIEW_CLASS: &str = "SpacepeekPreview";
+    /// `dwExtraInfo` on a Space put back into a file dialog. ASCII `SPK1`.
+    const SPACE_REINJECT_EXTRA: usize = 0x5350_4B31;
+    /// UI Automation must not wait on a hung dialog. Milliseconds.
+    const UIA_CONNECTION_TIMEOUT_MS: u32 = 250;
+    const UIA_TRANSACTION_TIMEOUT_MS: u32 = 500;
+    /// Address-bar captions longer than this are truncated. A cut path fails closed.
+    const ADDRESS_TEXT_CAP: usize = 32 * 1024;
+    const CLASS_TOOLBAR: &str = "ToolbarWindow32";
+    const CLASS_BREADCRUMB_PARENT: &str = "Breadcrumb Parent";
     const MESSAGE_CLASS: &str = "SpacepeekMessage";
     const WM_SPACEPEEK_SPACE: u32 = WM_APP + 1;
     const WM_SPACEPEEK_ESC: u32 = WM_APP + 2;
@@ -353,8 +373,14 @@ mod win {
         edit_hwnd: HWND,
         explorer_hwnd: HWND,
         /// Parent of the desktop `SHELLDLL_DefView` (`Progman` or `WorkerW`).
-        /// Null when the session origin is Explorer or nothing is open.
+        /// Null when the session origin is Explorer, a file dialog, or nothing is open.
         desktop_host_hwnd: HWND,
+        /// The session origin is a common file dialog. [`Self::explorer_hwnd`] holds
+        /// that `#32770` window. False for Explorer, the desktop, and while hidden.
+        origin_dialog: bool,
+        /// UI Automation client. Created the first time a dialog file is resolved,
+        /// never at startup and never for Explorer or the desktop.
+        uia: Option<IUIAutomation>,
         instance: HINSTANCE,
         /// DPI the current [`Self::small_icon`] / [`Self::large_icon`] were loaded
         /// for. Zero until the first successful load.
@@ -505,6 +531,8 @@ mod win {
     /// Desktop `SHELLDLL_DefView` host while a desktop-origin session is open.
     /// Zero for Explorer origins and while hidden. The hook thread reads it.
     static ORIGIN_DESKTOP_HOST: AtomicIsize = AtomicIsize::new(0);
+    /// The open session started in a common file dialog. The hook thread reads it.
+    static ORIGIN_DIALOG: AtomicBool = AtomicBool::new(false);
     /// Bumped when Space or Esc is posted to the UI thread.
     static INPUT_GEN: AtomicU64 = AtomicU64::new(0);
     /// Sequence of the sharp SVG render the UI still wants. `0` means none.
@@ -582,6 +610,8 @@ mod win {
             edit_hwnd: HWND::default(),
             explorer_hwnd: HWND::default(),
             desktop_host_hwnd: HWND::default(),
+            origin_dialog: false,
+            uia: None,
             instance,
             icon_dpi: 0,
             small_icon: HICON::default(),
