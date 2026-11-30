@@ -7,6 +7,8 @@
 
 /// Explorer's top-level window class (`CabinetWClass`).
 pub const CLASS_CABINET: &str = "CabinetWClass";
+/// Common file dialog top-level class (`#32770`).
+pub const CLASS_DIALOG: &str = "#32770";
 /// Explorer's file list (`DirectUIHWND`).
 pub const CLASS_EXPLORER_LIST: &str = "DirectUIHWND";
 /// Desktop host. Holds `SHELLDLL_DefView` until a slideshow or Win+Tab moves it.
@@ -33,6 +35,10 @@ pub enum ShellSurface {
     Explorer,
     /// Desktop icon list: `Progman` or `WorkerW`, `SysListView32` FolderView focused.
     Desktop,
+    /// Common file dialog list: `#32770`, `DirectUIHWND` focused, parent
+    /// `SHELLDLL_DefView`. The filename box, search box, address bar, and
+    /// folder tree are [`ShellSurface::Other`].
+    Dialog,
     /// Anything else, including a rename Edit, the taskbar, and an empty Progman.
     Other,
 }
@@ -41,7 +47,7 @@ impl ShellSurface {
     /// True when the item list is focused. Arrows and type-ahead use that.
     /// Space does too, unless the desktop selection count is known to be zero.
     pub const fn list_focused(self) -> bool {
-        matches!(self, Self::Explorer | Self::Desktop)
+        matches!(self, Self::Explorer | Self::Desktop | Self::Dialog)
     }
 }
 
@@ -62,6 +68,10 @@ pub fn is_desktop_foreground_class(class: &str) -> bool {
 /// class triple is still [`ShellSurface::Desktop`]. A title that is not
 /// `FolderView` is [`ShellSurface::Other`], so a stray `SysListView32` is not
 /// treated as the desktop.
+///
+/// A common file dialog is `#32770` with `DirectUIHWND` focused and parent
+/// `SHELLDLL_DefView`. An empty or unread parent class stays
+/// [`ShellSurface::Other`]. Explorer and desktop do not consult that rule.
 pub fn classify_shell_surface(
     foreground_class: &str,
     focus_class: &str,
@@ -79,6 +89,12 @@ pub fn classify_shell_surface(
             .unwrap_or(true)
     {
         return ShellSurface::Desktop;
+    }
+    if foreground_class == CLASS_DIALOG
+        && focus_class == CLASS_EXPLORER_LIST
+        && focus_parent_class == CLASS_DEF_VIEW
+    {
+        return ShellSurface::Dialog;
     }
     ShellSurface::Other
 }
@@ -180,7 +196,7 @@ pub const DESKTOP_SELECTION_TIMEOUT_MS: u32 = 30;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct HookContext {
     pub phase: SessionPhase,
-    /// Explorer's file list or the desktop icon list is focused.
+    /// Item list is focused: Explorer, the desktop, or a common file dialog.
     pub explorer_list_focused: bool,
     /// Focused shell surface. [`HookContext::desktop_selection`] changes
     /// Space only when this is [`ShellSurface::Desktop`].
@@ -189,6 +205,11 @@ pub struct HookContext {
     pub desktop_selection: DesktopSelection,
     pub preview_is_foreground: bool,
     pub origin_is_foreground: bool,
+    /// The open session started in a common file dialog. Esc while that
+    /// preview is still pending is swallowed: a passed-through Esc would
+    /// cancel the dialog. False for Explorer, the desktop, and while no
+    /// session is open.
+    pub origin_is_dialog: bool,
     pub modifiers: Modifiers,
     pub typeahead_active: bool,
     /// The on-screen preview is a still image. Text, errors, and a hidden
@@ -297,7 +318,9 @@ pub enum HookDecision {
     Pass,
     /// Open or close the preview. Post Space and swallow the key.
     Space,
-    /// Close a visible preview. Post Esc and swallow the key.
+    /// Post Esc and swallow the key. Closes a visible preview. Also cancels
+    /// a pending preview whose origin is a common file dialog, so Esc cannot
+    /// dismiss that dialog.
     Dismiss,
     /// Cancel a preview that is not on screen yet. Post Esc and do not swallow,
     /// so Explorer still sees the key.
@@ -383,6 +406,11 @@ fn decide_esc(ctx: &HookContext) -> HookDecision {
         SessionPhase::Visible if ctx.origin_is_foreground || ctx.preview_is_foreground => {
             HookDecision::Dismiss
         }
+        // Explorer and the desktop still see Esc, which only clears their
+        // own state. A file dialog treats that same key as Cancel.
+        SessionPhase::Pending if ctx.origin_is_foreground && ctx.origin_is_dialog => {
+            HookDecision::Dismiss
+        }
         SessionPhase::Pending if ctx.origin_is_foreground => HookDecision::CancelPending,
         _ => HookDecision::Pass,
     }
@@ -465,6 +493,7 @@ fn hook_context_from_focus(ctx: &FocusContext) -> HookContext {
         desktop_selection: DesktopSelection::Unknown,
         preview_is_foreground,
         origin_is_foreground: explorer_list_focused,
+        origin_is_dialog: false,
         modifiers: if ctx.modifiers_down {
             Modifiers {
                 ctrl: true,
@@ -511,6 +540,7 @@ pub fn esc_action(query: EscQuery) -> EscAction {
         desktop_selection: DesktopSelection::Unknown,
         preview_is_foreground: query.preview_is_foreground,
         origin_is_foreground: query.origin_is_foreground,
+        origin_is_dialog: false,
         modifiers: if query.modifiers_down {
             Modifiers {
                 ctrl: true,
@@ -1088,6 +1118,7 @@ mod tests {
             desktop_selection: DesktopSelection::Unknown,
             preview_is_foreground: false,
             origin_is_foreground: true,
+            origin_is_dialog: false,
             modifiers: Modifiers::NONE,
             typeahead_active: false,
             image_visible: false,
@@ -2303,5 +2334,244 @@ mod tests {
         }
         assert_eq!(decide_hook_key(&hook, HookKey::Space), HookDecision::Space);
         assert_eq!(decide_hook_key(&hook, HookKey::Esc), HookDecision::Dismiss);
+    }
+
+    fn dialog_hook(phase: SessionPhase) -> HookContext {
+        let surface =
+            classify_shell_surface(CLASS_DIALOG, CLASS_EXPLORER_LIST, CLASS_DEF_VIEW, None);
+        HookContext {
+            phase,
+            explorer_list_focused: surface.list_focused(),
+            surface,
+            desktop_selection: DesktopSelection::Unknown,
+            preview_is_foreground: false,
+            origin_is_foreground: !phase.is_hidden(),
+            origin_is_dialog: !phase.is_hidden(),
+            modifiers: Modifiers::NONE,
+            typeahead_active: false,
+            image_visible: false,
+        }
+    }
+
+    #[test]
+    fn classifies_common_file_dialog_item_view_only() {
+        let cases = [
+            (
+                CLASS_DIALOG,
+                CLASS_EXPLORER_LIST,
+                CLASS_DEF_VIEW,
+                None,
+                ShellSurface::Dialog,
+            ),
+            (
+                CLASS_DIALOG,
+                CLASS_EDIT,
+                CLASS_DEF_VIEW,
+                None,
+                ShellSurface::Other,
+            ),
+            (
+                CLASS_DIALOG,
+                "ComboBox",
+                CLASS_DIALOG,
+                None,
+                ShellSurface::Other,
+            ),
+            (
+                CLASS_DIALOG,
+                CLASS_EXPLORER_LIST,
+                "SearchEditBoxWrapperClass",
+                None,
+                ShellSurface::Other,
+            ),
+            (
+                CLASS_DIALOG,
+                "ToolbarWindow32",
+                "Breadcrumb Parent",
+                None,
+                ShellSurface::Other,
+            ),
+            (
+                CLASS_DIALOG,
+                "SysTreeView32",
+                CLASS_DIALOG,
+                None,
+                ShellSurface::Other,
+            ),
+            (
+                CLASS_DIALOG,
+                "Button",
+                CLASS_DIALOG,
+                None,
+                ShellSurface::Other,
+            ),
+            (
+                CLASS_DIALOG,
+                CLASS_EXPLORER_LIST,
+                "",
+                None,
+                ShellSurface::Other,
+            ),
+            (
+                CLASS_DIALOG,
+                CLASS_EXPLORER_LIST,
+                "DUIViewWndClassName",
+                None,
+                ShellSurface::Other,
+            ),
+            (
+                CLASS_DIALOG,
+                CLASS_DESKTOP_LIST,
+                CLASS_DEF_VIEW,
+                Some(DESKTOP_LIST_TITLE),
+                ShellSurface::Other,
+            ),
+            (
+                CLASS_CABINET,
+                CLASS_EXPLORER_LIST,
+                "",
+                None,
+                ShellSurface::Explorer,
+            ),
+            (
+                CLASS_CABINET,
+                CLASS_EXPLORER_LIST,
+                CLASS_DEF_VIEW,
+                Some("Address"),
+                ShellSurface::Explorer,
+            ),
+            (
+                CLASS_PROGMAN,
+                CLASS_DESKTOP_LIST,
+                CLASS_DEF_VIEW,
+                Some(DESKTOP_LIST_TITLE),
+                ShellSurface::Desktop,
+            ),
+            (
+                CLASS_WORKERW,
+                CLASS_DESKTOP_LIST,
+                CLASS_DEF_VIEW,
+                None,
+                ShellSurface::Desktop,
+            ),
+            (
+                CLASS_PROGMAN,
+                CLASS_EDIT,
+                CLASS_DESKTOP_LIST,
+                Some("notes.txt"),
+                ShellSurface::Other,
+            ),
+        ];
+        for (foreground, focus, parent, title, expected) in cases {
+            let surface = classify_shell_surface(foreground, focus, parent, title);
+            assert_eq!(surface, expected, "{foreground} / {focus} / {parent:?}");
+            assert_eq!(
+                surface.list_focused(),
+                expected == ShellSurface::Dialog
+                    || expected == ShellSurface::Explorer
+                    || expected == ShellSurface::Desktop,
+                "{foreground} / {focus}"
+            );
+        }
+        assert!(ShellSurface::Dialog.list_focused());
+        assert!(
+            !classify_shell_surface(CLASS_DIALOG, CLASS_EXPLORER_LIST, "", None).list_focused()
+        );
+    }
+
+    #[test]
+    fn dialog_space_requires_the_list_and_passes_typeahead_and_modifiers() {
+        let idle = dialog_hook(SessionPhase::Hidden);
+        assert_eq!(idle.surface, ShellSurface::Dialog);
+        assert!(idle.explorer_list_focused);
+        assert!(!idle.origin_is_dialog);
+        assert_eq!(decide_hook_key(&idle, HookKey::Space), HookDecision::Space);
+
+        let mut typeahead = idle;
+        typeahead.typeahead_active = true;
+        assert_eq!(
+            decide_hook_key(&typeahead, HookKey::Space),
+            HookDecision::Pass
+        );
+
+        let mut shifted = idle;
+        shifted.modifiers.shift = true;
+        assert_eq!(
+            decide_hook_key(&shifted, HookKey::Space),
+            HookDecision::Pass
+        );
+        let mut ctrl = idle;
+        ctrl.modifiers.ctrl = true;
+        assert_eq!(decide_hook_key(&ctrl, HookKey::Space), HookDecision::Pass);
+
+        // A known-empty desktop count must not leak into a dialog.
+        let mut counted = idle;
+        counted.desktop_selection = DesktopSelection::Known(0);
+        assert_eq!(
+            decide_hook_key(&counted, HookKey::Space),
+            HookDecision::Space
+        );
+    }
+
+    #[test]
+    fn dialog_esc_is_swallowed_while_a_pending_preview_would_cancel_the_dialog() {
+        let mut pending = dialog_hook(SessionPhase::Pending);
+        pending.origin_is_foreground = true;
+        pending.origin_is_dialog = true;
+        assert_eq!(
+            decide_hook_key(&pending, HookKey::Esc),
+            HookDecision::Dismiss
+        );
+
+        let mut visible = pending;
+        visible.phase = SessionPhase::Visible;
+        assert_eq!(
+            decide_hook_key(&visible, HookKey::Esc),
+            HookDecision::Dismiss
+        );
+
+        let mut shifted = pending;
+        shifted.modifiers.shift = true;
+        assert_eq!(decide_hook_key(&shifted, HookKey::Esc), HookDecision::Pass);
+
+        // No session: Esc reaches the dialog unchanged.
+        let idle = dialog_hook(SessionPhase::Hidden);
+        assert!(!idle.origin_is_dialog);
+        assert_eq!(decide_hook_key(&idle, HookKey::Esc), HookDecision::Pass);
+
+        // Explorer and the desktop still pass a pending Esc through.
+        assert_eq!(
+            decide_hook_key(&list_ctx(SessionPhase::Pending), HookKey::Esc),
+            HookDecision::CancelPending
+        );
+        let mut desktop = hook_context_from_focus(&desktop_list_ctx());
+        desktop.phase = SessionPhase::Pending;
+        desktop.origin_is_foreground = true;
+        assert!(!desktop.origin_is_dialog);
+        assert_eq!(
+            decide_hook_key(&desktop, HookKey::Esc),
+            HookDecision::CancelPending
+        );
+    }
+
+    #[test]
+    fn dialog_list_follows_selection_and_zooms_like_explorer() {
+        let visible = dialog_hook(SessionPhase::Visible);
+        assert_eq!(
+            decide_hook_key(&visible, HookKey::Nav(NavKey::Down)),
+            HookDecision::FollowSelection
+        );
+        let mut image = visible;
+        image.image_visible = true;
+        assert_eq!(
+            decide_hook_key(&image, HookKey::Zoom(ZoomKey::In)),
+            HookDecision::Zoom(ZoomOp::In)
+        );
+        let mut typeahead = visible;
+        typeahead.typeahead_active = true;
+        assert_eq!(
+            decide_hook_key(&typeahead, HookKey::Space),
+            HookDecision::Pass
+        );
     }
 }
