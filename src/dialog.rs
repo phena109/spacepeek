@@ -32,14 +32,16 @@ pub fn folder_from_address_text(text: &str) -> Option<PathBuf> {
 /// An exact entry wins. Otherwise one directory entry whose stem matches
 /// `name` (Unicode [`str::to_lowercase`]) is used, which is how Explorer
 /// hides known extensions and always hides `.lnk` and `.url`. Zero matches,
-/// or more than one, is [`None`]. At most [`DIALOG_DIR_SCAN_CAP`] entries
-/// are scanned.
+/// more than one, or a scan that reaches the cap before the directory is
+/// exhausted, is [`None`]. At most [`DIALOG_DIR_SCAN_CAP`] entries are
+/// scanned.
 pub fn resolve_dialog_item(folder: &Path, name: &str) -> Option<PathBuf> {
     resolve_dialog_item_limited(folder, name, DIALOG_DIR_SCAN_CAP)
 }
 
 /// [`resolve_dialog_item`] with an explicit scan cap. `scan_cap` of zero
-/// skips the directory walk. The exact-name check still runs.
+/// skips the directory walk. The exact-name check still runs. A stem match
+/// is returned only when the walk finishes at or under the cap.
 pub fn resolve_dialog_item_limited(folder: &Path, name: &str, scan_cap: usize) -> Option<PathBuf> {
     if !dialog_item_name_ok(name) {
         return None;
@@ -53,7 +55,9 @@ pub fn resolve_dialog_item_limited(folder: &Path, name: &str, scan_cap: usize) -
     let mut found = None;
     for (scanned, entry) in entries.enumerate() {
         if scanned >= scan_cap {
-            break;
+            // This entry sits past the cap, so a single stem hit already
+            // seen is not proven unique.
+            return None;
         }
         let Ok(entry) = entry else {
             continue;
@@ -253,6 +257,28 @@ mod tests {
         assert_eq!(
             resolve_dialog_item_limited(dir.path(), "kept", 0).as_deref(),
             Some(exact.as_path())
+        );
+    }
+
+    #[test]
+    fn resolve_stem_match_requires_directory_exhausted_under_cap() {
+        let capped = tempfile::tempdir().unwrap();
+        let hidden = capped.path().join("notes.txt");
+        std::fs::write(&hidden, b"n").unwrap();
+        for index in 0..3 {
+            std::fs::write(capped.path().join(format!("filler-{index}.dat")), b"x").unwrap();
+        }
+        // Four entries and a cap of two: the stem is not proven unique,
+        // whichever order `read_dir` yields.
+        assert!(resolve_dialog_item_limited(capped.path(), "notes", 2).is_none());
+
+        let scanned = tempfile::tempdir().unwrap();
+        let only = scanned.path().join("notes.txt");
+        std::fs::write(&only, b"n").unwrap();
+        std::fs::write(scanned.path().join("filler.dat"), b"x").unwrap();
+        assert_eq!(
+            resolve_dialog_item_limited(scanned.path(), "notes", 2).as_deref(),
+            Some(only.as_path())
         );
     }
 }
