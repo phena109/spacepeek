@@ -11,10 +11,12 @@
 //! picture. The pattern is clipped to the destination, then to the preview
 //! body, so it does not cover the header or the letterbox around the picture.
 //!
-//! GDI maps brush pixel `(origin_x, origin_y)` onto client pixel `(0, 0)`.
-//! [`checker_brush_origin`] returns the origin that puts brush pixel `(0, 0)`
-//! on the destination's top-left. The cached bitmap is not rebuilt for that
-//! shift.
+//! GDI draws brush pixel `((client - origin) mod period)` at that client
+//! pixel, so brush pixel `(0, 0)` lands on `(origin_x, origin_y)`.
+//! [`checker_brush_origin`] returns the origin that puts that light corner
+//! on the destination's top-left. The origin stays in `0..period`. A negative
+//! origin is not used: the Win32 remainder of a negative is toward zero.
+//! The cached bitmap is not rebuilt for that shift.
 
 use crate::geometry::{effective_dpi, scale_for_dpi, PxRect};
 
@@ -149,9 +151,9 @@ pub fn checker_color_at(x_in_dest: i32, y_in_dest: i32, cell_px: i32) -> Rgb {
 /// `SetBrushOrgEx` point that pins brush pixel `(0, 0)` to
 /// `(dest_left, dest_top)` in client coordinates.
 ///
-/// GDI then shows brush pixel `((origin + client) mod period)` at that
-/// client pixel. `period` is two cells. Both components are in `0..period`
-/// when the period fits in `i32`. A cell size that overflows yields `(0, 0)`.
+/// GDI shows brush pixel `((client - origin) mod period)` at that client
+/// pixel. `period` is two cells. Both components are in `0..period` when
+/// the period fits in `i32`. A cell size that overflows yields `(0, 0)`.
 pub fn checker_brush_origin(dest_left: i32, dest_top: i32, cell_px: i32) -> (i32, i32) {
     let Some(period) = checker_pattern_side_px(cell_px) else {
         return (0, 0);
@@ -268,6 +270,31 @@ pub fn premultiply_channel(channel: u8, alpha: u8) -> u8 {
     ((channel * alpha + 127) / 255) as u8
 }
 
+/// Premultiplied BGRA composited over opaque white.
+///
+/// `StretchDIBits` ignores alpha, so a clear sample `(0, 0, 0, 0)` would
+/// paint black. Over white a premultiplied channel is `channel + (255 - alpha)`,
+/// the same mix the PDF pack uses. The result is opaque BGRA. A length that
+/// is not a whole number of pixels, or a buffer that cannot be reserved, is
+/// [`PixelPackError`].
+pub fn premultiplied_bgra_over_white(bgra: &[u8]) -> Result<Vec<u8>, PixelPackError> {
+    if bgra.len() % 4 != 0 {
+        return Err(PixelPackError);
+    }
+    let mut out = Vec::new();
+    if out.try_reserve_exact(bgra.len()).is_err() {
+        return Err(PixelPackError);
+    }
+    for px in bgra.chunks_exact(4) {
+        let inv = 255 - px[3];
+        out.push(px[0].saturating_add(inv));
+        out.push(px[1].saturating_add(inv));
+        out.push(px[2].saturating_add(inv));
+        out.push(255);
+    }
+    Ok(out)
+}
+
 fn normalized_cell(cell_px: i32) -> i32 {
     if cell_px <= 0 {
         1
@@ -276,15 +303,10 @@ fn normalized_cell(cell_px: i32) -> i32 {
     }
 }
 
-/// `origin` such that `(origin + dest) ≡ 0 (mod period)` and `origin` is in
+/// `origin` such that `(dest - origin) ≡ 0 (mod period)` and `origin` is in
 /// `0..period`. `period` is at least 2.
 fn brush_phase(dest: i32, period: i32) -> i32 {
-    let dest_mod = dest.rem_euclid(period);
-    if dest_mod == 0 {
-        0
-    } else {
-        period - dest_mod
-    }
+    dest.rem_euclid(period)
 }
 
 #[cfg(test)]
@@ -402,12 +424,13 @@ mod tests {
                 let (ox, oy) = checker_brush_origin(dest_left, dest_top, cell);
                 assert!((0..period).contains(&i64::from(ox)), "{ox}");
                 assert!((0..period).contains(&i64::from(oy)), "{oy}");
-                let mapped_x = i64::from(ox) + i64::from(dest_left);
-                let mapped_y = i64::from(oy) + i64::from(dest_top);
+                // Brush pixel at `client` is `(client - origin) mod period`.
+                let mapped_x = i64::from(dest_left) - i64::from(ox);
+                let mapped_y = i64::from(dest_top) - i64::from(oy);
                 assert_eq!(mapped_x.rem_euclid(period), 0, "left {dest_left}");
                 assert_eq!(mapped_y.rem_euclid(period), 0, "top {dest_top}");
                 if let Some(into) = dest_left.checked_add(cell) {
-                    let px = (i64::from(ox) + i64::from(into)).rem_euclid(period);
+                    let px = (i64::from(into) - i64::from(ox)).rem_euclid(period);
                     assert_eq!(px, i64::from(cell));
                     assert_eq!(
                         checker_color_at(i32::try_from(px).unwrap(), 0, cell),
@@ -417,8 +440,8 @@ mod tests {
             }
         }
         assert_eq!(checker_brush_origin(0, 0, 8), (0, 0));
-        assert_eq!(checker_brush_origin(1, 0, 8), (15, 0));
-        assert_eq!(checker_brush_origin(-1, 4, 8), (1, 12));
+        assert_eq!(checker_brush_origin(1, 0, 8), (1, 0));
+        assert_eq!(checker_brush_origin(-1, 4, 8), (15, 4));
         // A cell that cannot form a tile does not invent a phase.
         assert_eq!(checker_brush_origin(3, 4, i32::MAX), (0, 0));
     }
@@ -524,5 +547,25 @@ mod tests {
         assert_eq!(opacity, ImageOpacity::FullyOpaque);
         assert!(empty.is_empty());
         assert_eq!(premultiplied_rgba_to_bgra(&[1, 2, 3]), Err(PixelPackError));
+    }
+
+    #[test]
+    fn premultiplied_over_white_keeps_opaque_and_lifts_clear_pixels() {
+        // Opaque blue, clear, blue at alpha 128 (premultiplied B = 128).
+        let src = [255, 0, 0, 255, 0, 0, 0, 0, 128, 0, 0, 128];
+        let flat = premultiplied_bgra_over_white(&src).unwrap();
+        assert_eq!(
+            flat,
+            vec![255, 0, 0, 255, 255, 255, 255, 255, 255, 127, 127, 255]
+        );
+        assert!(flat.chunks_exact(4).all(|px| px[3] == 255));
+        assert_eq!(
+            premultiplied_bgra_over_white(&[1, 2, 3]),
+            Err(PixelPackError)
+        );
+        assert_eq!(
+            premultiplied_bgra_over_white(&[]).unwrap(),
+            Vec::<u8>::new()
+        );
     }
 }

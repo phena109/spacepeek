@@ -31,9 +31,10 @@ pub use balloon::{
 };
 pub use checkerboard::{
     checker_brush_origin, checker_cell_px, checker_color_at, checker_pattern_mid_rects,
-    checker_pattern_side_px, checkerboard_bounds, premultiplied_rgba_to_bgra, premultiply_channel,
-    show_checkerboard, straight_rgba_to_bgra, ImageOpacity, PixelPackError, PreviewSurface, Rgb,
-    CHECKER_CELL_LOGICAL_PX, CHECKER_LIGHT, CHECKER_MID,
+    checker_pattern_side_px, checkerboard_bounds, premultiplied_bgra_over_white,
+    premultiplied_rgba_to_bgra, premultiply_channel, show_checkerboard, straight_rgba_to_bgra,
+    ImageOpacity, PixelPackError, PreviewSurface, Rgb, CHECKER_CELL_LOGICAL_PX, CHECKER_LIGHT,
+    CHECKER_MID,
 };
 pub use chrome::{
     chrome_for_error, chrome_for_text, close_button_bounds, double_click_action, hit_test,

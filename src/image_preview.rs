@@ -134,7 +134,9 @@ impl Default for ImageLimits {
 /// existing `StretchDIBits` path draws it and the checkerboard is skipped.
 /// When the flag is clear, the buffer is premultiplied and at least one
 /// sample has alpha below 255. Paint fills the destination with the grid and
-/// blends this buffer over it.
+/// blends this buffer over it. If that blend cannot be created, paint
+/// flattens these pixels over white. It does not copy them with
+/// `StretchDIBits`, which would paint a clear sample black.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DecodedImage {
     /// Stored width after a possible downscale.
@@ -785,6 +787,8 @@ pub fn format_image_details(total_bytes: u64, img: &DecodedImage) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::io::Write;
+
     use image::codecs::bmp::BmpEncoder;
     use image::codecs::gif::GifEncoder;
     use image::codecs::ico::{IcoEncoder, IcoFrame};
@@ -823,6 +827,49 @@ mod tests {
 
     fn rgb_png(width: u32, height: u32, rgb: &[u8]) -> Vec<u8> {
         encode(width, height, rgb, ExtendedColorType::Rgb8, false)
+    }
+
+    fn la_png(width: u32, height: u32, la: &[u8]) -> Vec<u8> {
+        encode(width, height, la, ExtendedColorType::La8, false)
+    }
+
+    fn png_chunk(tag: &[u8; 4], data: &[u8]) -> Vec<u8> {
+        let mut chunk = Vec::with_capacity(12 + data.len());
+        let len = u32::try_from(data.len()).unwrap();
+        chunk.extend_from_slice(&len.to_be_bytes());
+        chunk.extend_from_slice(tag);
+        chunk.extend_from_slice(data);
+        let mut crc_src = Vec::with_capacity(4 + data.len());
+        crc_src.extend_from_slice(tag);
+        crc_src.extend_from_slice(data);
+        chunk.extend_from_slice(&png_crc(&crc_src).to_be_bytes());
+        chunk
+    }
+
+    /// 2×1 indexed PNG. Palette is red, then blue. `trns` is per-entry alpha.
+    fn indexed_png(trns: Option<&[u8]>) -> Vec<u8> {
+        let mut ihdr = Vec::with_capacity(13);
+        ihdr.extend_from_slice(&2u32.to_be_bytes());
+        ihdr.extend_from_slice(&1u32.to_be_bytes());
+        ihdr.extend_from_slice(&[8, 3, 0, 0, 0]);
+        let plte = [255, 0, 0, 0, 0, 255];
+        let mut idat = Vec::new();
+        {
+            let mut enc =
+                flate2::write::ZlibEncoder::new(&mut idat, flate2::Compression::default());
+            // Filter None, index 0, index 1.
+            enc.write_all(&[0, 0, 1]).unwrap();
+            enc.finish().unwrap();
+        }
+        let mut png = PNG_MAGIC.to_vec();
+        png.extend(png_chunk(b"IHDR", &ihdr));
+        png.extend(png_chunk(b"PLTE", &plte));
+        if let Some(trns) = trns {
+            png.extend(png_chunk(b"tRNS", trns));
+        }
+        png.extend(png_chunk(b"IDAT", &idat));
+        png.extend(png_chunk(b"IEND", &[]));
+        png
     }
 
     fn rgb_jpeg(width: u32, height: u32, rgb: &[u8]) -> Vec<u8> {
@@ -964,6 +1011,33 @@ mod tests {
                 0, 0, 0, 0, 128, 0, 0, 128,
             ]
         );
+    }
+
+    #[test]
+    fn grey_alpha_png_premultiplies_and_an_opaque_sample_skips() {
+        let partial = la_png(2, 1, &[255, 255, 255, 128]);
+        let decoded = decode_image(&partial, ImageFormat::Png, &limits()).unwrap();
+        assert!(!decoded.fully_opaque);
+        // Grey 255 at alpha 128 premultiplies to 128. The opaque sample stays.
+        assert_eq!(decoded.bgra, vec![255, 255, 255, 255, 128, 128, 128, 128]);
+        let solid = la_png(1, 1, &[200, 255]);
+        let decoded = decode_image(&solid, ImageFormat::Png, &limits()).unwrap();
+        assert!(decoded.fully_opaque);
+        assert_eq!(decoded.bgra, vec![200, 200, 200, 255]);
+    }
+
+    #[test]
+    fn paletted_png_without_trns_is_opaque_and_trns_clears_that_entry() {
+        let plain = indexed_png(None);
+        let decoded = decode_image(&plain, ImageFormat::Png, &limits()).unwrap();
+        assert!(decoded.fully_opaque);
+        // Red, then blue, stored BGRA.
+        assert_eq!(decoded.bgra, vec![0, 0, 255, 255, 255, 0, 0, 255]);
+
+        let keyed = indexed_png(Some(&[255, 0]));
+        let decoded = decode_image(&keyed, ImageFormat::Png, &limits()).unwrap();
+        assert!(!decoded.fully_opaque);
+        assert_eq!(decoded.bgra, vec![0, 0, 255, 255, 0, 0, 0, 0]);
     }
 
     #[test]
@@ -1547,6 +1621,19 @@ mod tests {
             "first frame should stay red, got {:?}",
             decoded.bgra
         );
+        // GIF always reports an alpha channel. Every sample at 255 still skips the grid.
+        assert!(decoded.fully_opaque);
+        assert!(decoded.bgra.chunks_exact(4).all(|px| px[3] == 255));
+    }
+
+    #[test]
+    fn gif_transparent_index_is_cleared_and_not_opaque() {
+        let gif = animated_gif([255, 0, 0, 0], [0, 0, 255, 255]);
+        let decoded = decode_image(&gif, ImageFormat::Gif, &limits()).unwrap();
+        assert_eq!((decoded.width, decoded.height), (2, 2));
+        assert!(!decoded.fully_opaque);
+        // The transparent index is alpha 0. Premultiply clears the leftover RGB.
+        assert_eq!(decoded.bgra, [0, 0, 0, 0].repeat(4));
     }
 
     #[test]
@@ -1616,6 +1703,16 @@ mod tests {
             decode_image(&[0, 0, 2, 0, 1, 0], ImageFormat::Ico, &limits()).unwrap_err(),
             ImageError::Corrupt
         );
+    }
+
+    #[test]
+    fn ico_png_frame_keeps_partial_and_clear_alpha() {
+        let pixels = [0u8, 0, 255, 128, 0, 0, 255, 0];
+        let ico = ico_pngs(&[(2, 1, &pixels)]);
+        let decoded = decode_image(&ico, ImageFormat::Ico, &limits()).unwrap();
+        assert_eq!((decoded.width, decoded.height), (2, 1));
+        assert!(!decoded.fully_opaque);
+        assert_eq!(decoded.bgra, vec![128, 0, 0, 128, 0, 0, 0, 0]);
     }
 
     #[test]

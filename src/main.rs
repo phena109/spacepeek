@@ -54,12 +54,13 @@ mod win {
         icon_spawn_decision, image_view_rect, interpret_dword_flag, is_desktop_host_class,
         is_selection_pointer_message, large_icon_px, layout_shell_icon_message, load_text_preview,
         min_physical_size, nav_reload_remaining, nonempty_path, pack_screen_point, parse_command,
-        place_preview, pointer_over_close, preview_error_from_pdf, preview_from_page, preview_text,
-        reconcile_image_view, reset_for_new_image, resolve_dialog_item, scaled_close_width,
-        scaled_detail_font, scaled_font_height, scaled_header_font, scaled_header_height,
-        scaled_header_pad, session_phase, shell_icon_gap_px, shell_icon_min_px,
-        shell_icon_pixel_size_ok, shell_icon_px, shell_icon_size_still_wanted, shell_image_list_id,
-        should_fetch_shell_icon, should_keep_shell_icon_pixels, should_reload_after_pointer,
+        place_preview, pointer_over_close, premultiplied_bgra_over_white, preview_error_from_pdf,
+        preview_from_page, preview_text, reconcile_image_view, reset_for_new_image,
+        resolve_dialog_item, scaled_close_width, scaled_detail_font, scaled_font_height,
+        scaled_header_font, scaled_header_height, scaled_header_pad, session_phase,
+        shell_icon_gap_px, shell_icon_min_px, shell_icon_pixel_size_ok, shell_icon_px,
+        shell_icon_size_still_wanted, shell_image_list_id, should_fetch_shell_icon,
+        should_keep_shell_icon_pixels, should_reload_after_pointer,
         should_reload_after_shell_event, should_request_shell_icon, should_show_first_run_balloon,
         small_icon_px, step, svg_sharp_max_pixels, svg_target_from_opening, tick_elapsed_ms,
         typeahead_for_decision, typeahead_window_ms, unpack_screen_point, wheel_scroll_dy,
@@ -2922,8 +2923,9 @@ mod win {
     }
 
     /// Replace the SVG pixels only. `source_*` and [`ImageView`] stay, so the
-    /// header and the pan math do not jump. The old buffer is freed off this
-    /// thread when it is large.
+    /// header and the pan math do not jump. The blend bitmap is released
+    /// first: it holds a clone of the previous pixels, and the old buffer is
+    /// freed off this thread when it is large.
     fn install_sharp_svg(file_gen: u64, width: u32, height: u32, image: DecodedImage) -> bool {
         if image.width != width || image.height != height || !sharp_bgra_ok(&image) {
             drop_svg_bitmap(image);
@@ -2956,6 +2958,7 @@ mod win {
         });
         match swapped {
             Ok(old) => {
+                release_image_blend();
                 drop_svg_arc(old);
                 let hwnd = with_app(|app| app.preview_hwnd);
                 invalidate_preview(hwnd);
@@ -3889,6 +3892,10 @@ mod win {
             let Some(hwnd) = create_preview_window(anchor, instance, dpi, &presented) else {
                 return false;
             };
+            // No window was showing. A leftover blend is for a picture that
+            // is already gone. The same `Arc` is kept, which does not happen
+            // on this path unless that bitmap is the one about to be shown.
+            release_stale_image_blend(presented_image(&presented));
             // Publish before the edit is created so parent messages, including
             // a size from the child, hit `preview_proc`. Latch the PDF image
             // opening here: a later IO error reuses this HWND and must not
@@ -3937,6 +3944,10 @@ mod win {
             set_text(existing, &title);
             // A new load starts at fit. The previous file's zoom does not carry over.
             end_image_pan();
+            // The picture on screen is about to change. Drop the blend copy
+            // before the next paint allocates another one. The same `Arc`
+            // keeps its copy.
+            release_stale_image_blend(presented_image(&presented));
             with_app_mut(|app| {
                 app.presented = Some(paint_presented(&presented));
                 app.image_view = reset_for_new_image(app.image_view);
@@ -4029,6 +4040,13 @@ mod win {
                 header: header.clone(),
                 rtf: std::sync::Arc::clone(rtf),
             },
+        }
+    }
+
+    fn presented_image(presented: &Presented) -> Option<&Arc<DecodedImage>> {
+        match presented {
+            Presented::Image { image, .. } => Some(image),
+            _ => None,
         }
     }
 
@@ -5515,8 +5533,10 @@ mod win {
     /// stretch. The clip is the body, so a zoomed picture cannot cover the header.
     ///
     /// An opaque bitmap takes the `StretchDIBits` path and does not touch the
-    /// pattern brush. A bitmap with transparent samples is blended over the
-    /// checkerboard, which is filled only in the destination rectangle.
+    /// pattern brush or the blend bitmap. A bitmap with transparent samples
+    /// is blended over the checkerboard, which is filled only in the
+    /// destination rectangle. If that blend cannot be created, the pixels are
+    /// flattened over white and stretched, so a clear sample stays white.
     fn paint_image(dc: HDC, image: &Arc<DecodedImage>, body: &RECT, dpi: u32, view: ImageView) {
         let frame = ImageFrame {
             body: PxRect {
@@ -5577,6 +5597,8 @@ mod win {
 
     /// Checkerboard in the destination, then the premultiplied bitmap blended
     /// over it. The brush is the cached pattern. Pan only changes the origin.
+    /// A failed blend does not stretch the premultiplied buffer: that would
+    /// paint a clear pixel black.
     fn paint_transparent_image(
         dc: HDC,
         image: &Arc<DecodedImage>,
@@ -5623,15 +5645,67 @@ mod win {
         }
         let src_w = i32::try_from(image.width).unwrap_or(0);
         let src_h = i32::try_from(image.height).unwrap_or(0);
-        if !blend_premultiplied(dc, image, dest) {
-            stretch_image_bgra(dc, image, dest, src_w, src_h);
+        if blend_premultiplied(dc, image, dest) {
+            return;
+        }
+        let Some(stored) = stored_bgra(image, src_w, src_h) else {
+            fill_dest_white(dc, dest);
+            return;
+        };
+        // Allocated only when the blend DIB or `AlphaBlend` failed.
+        match premultiplied_bgra_over_white(stored) {
+            Ok(flat) => stretch_bgra_slice(dc, &flat, dest, src_w, src_h),
+            Err(_) => fill_dest_white(dc, dest),
         }
     }
 
     fn stretch_image_bgra(dc: HDC, image: &DecodedImage, dest: PxRect, src_w: i32, src_h: i32) {
+        let Some(stored) = stored_bgra(image, src_w, src_h) else {
+            fill_dest_white(dc, dest);
+            return;
+        };
+        stretch_bgra_slice(dc, stored, dest, src_w, src_h);
+    }
+
+    fn stored_bgra(image: &DecodedImage, src_w: i32, src_h: i32) -> Option<&[u8]> {
+        let nbytes = (src_w as usize)
+            .checked_mul(src_h as usize)?
+            .checked_mul(4)?;
+        image.bgra.get(..nbytes)
+    }
+
+    fn fill_dest_white(dc: HDC, dest: PxRect) {
+        fill_rect(
+            dc,
+            &RECT {
+                left: dest.left,
+                top: dest.top,
+                right: dest.right,
+                bottom: dest.bottom,
+            },
+            rgb(255, 255, 255),
+        );
+    }
+
+    /// `StretchDIBits` of opaque BGRA. The return value is ignored: a zero
+    /// result has been reported for a blit that still drew, and painting
+    /// white over that would blank the picture. A missing buffer fills the
+    /// destination white instead, because the letterbox fill excluded it.
+    fn stretch_bgra_slice(dc: HDC, bgra: &[u8], dest: PxRect, src_w: i32, src_h: i32) {
         let dest_w = dest.width();
         let dest_h = dest.height();
         if dest_w <= 0 || dest_h <= 0 || src_w <= 0 || src_h <= 0 {
+            return;
+        }
+        let Some(nbytes) = (src_w as usize)
+            .checked_mul(src_h as usize)
+            .and_then(|n| n.checked_mul(4))
+        else {
+            fill_dest_white(dc, dest);
+            return;
+        };
+        if bgra.len() < nbytes {
+            fill_dest_white(dc, dest);
             return;
         }
         let mut info = BITMAPINFO::default();
@@ -5654,7 +5728,7 @@ mod win {
                 0,
                 src_w,
                 src_h,
-                Some(image.bgra.as_ptr().cast()),
+                Some(bgra.as_ptr().cast()),
                 &info,
                 DIB_RGB_COLORS,
                 SRCCOPY,
@@ -5884,6 +5958,22 @@ mod win {
     fn release_image_blend() {
         if let Some(blend) = with_app_mut(|app| app.image_blend.take()) {
             delete_image_blend(blend);
+        }
+    }
+
+    /// Drop the blend bitmap when `next` is not the image it was built for.
+    /// `None` (text, Markdown, or a message) always drops it. The same `Arc`
+    /// keeps the copy, so pan, zoom, and a refresh of that picture do not
+    /// allocate it again.
+    fn release_stale_image_blend(next: Option<&Arc<DecodedImage>>) {
+        let stale = with_app(|app| {
+            app.image_blend.as_ref().is_some_and(|blend| match next {
+                Some(image) => !Arc::ptr_eq(&blend.image, image),
+                None => true,
+            })
+        });
+        if stale {
+            release_image_blend();
         }
     }
 
