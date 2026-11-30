@@ -45,19 +45,21 @@ mod win {
     use spacepeek::pdf_win::render_pdf_page;
     use spacepeek::render_svg_at_size;
     use spacepeek::{
-        accept_shell_icon_result, apply_image_command, center_anchored_size, choose_selected,
-        chrome_for_error, chrome_for_text, classify_shell_surface, classify_typeahead_vk,
-        close_button_bounds, copy_utf16_z, decide_hook_key, double_click_action, effective_dpi,
-        fallback_type_name, folder_from_address_text, gate_show, hit_test, hook_key_from_vk,
-        icon_inflight_timed_out, icon_mask_stride, icon_spawn_decision, image_view_rect,
-        interpret_dword_flag, is_desktop_host_class, is_selection_pointer_message, large_icon_px,
-        layout_shell_icon_message, load_text_preview, min_physical_size, nav_reload_remaining,
-        nonempty_path, pack_screen_point, parse_command, place_preview, pointer_over_close,
-        preview_error_from_pdf, preview_from_page, preview_text, reconcile_image_view,
-        reset_for_new_image, resolve_dialog_item, scaled_close_width, scaled_detail_font,
-        scaled_font_height, scaled_header_font, scaled_header_height, scaled_header_pad,
-        session_phase, shell_icon_gap_px, shell_icon_min_px, shell_icon_pixel_size_ok,
-        shell_icon_px, shell_icon_size_still_wanted, shell_image_list_id, should_fetch_shell_icon,
+        accept_shell_icon_result, apply_image_command, center_anchored_size, checker_brush_origin,
+        checker_cell_px, checker_pattern_mid_rects, checker_pattern_side_px, checkerboard_bounds,
+        choose_selected, chrome_for_error, chrome_for_text, classify_shell_surface,
+        classify_typeahead_vk, close_button_bounds, copy_utf16_z, decide_hook_key,
+        double_click_action, effective_dpi, fallback_type_name, folder_from_address_text,
+        gate_show, hit_test, hook_key_from_vk, icon_inflight_timed_out, icon_mask_stride,
+        icon_spawn_decision, image_view_rect, interpret_dword_flag, is_desktop_host_class,
+        is_selection_pointer_message, large_icon_px, layout_shell_icon_message, load_text_preview,
+        min_physical_size, nav_reload_remaining, nonempty_path, pack_screen_point, parse_command,
+        place_preview, pointer_over_close, premultiplied_bgra_over_white, preview_error_from_pdf,
+        preview_from_page, preview_text, reconcile_image_view, reset_for_new_image,
+        resolve_dialog_item, scaled_close_width, scaled_detail_font, scaled_font_height,
+        scaled_header_font, scaled_header_height, scaled_header_pad, session_phase,
+        shell_icon_gap_px, shell_icon_min_px, shell_icon_pixel_size_ok, shell_icon_px,
+        shell_icon_size_still_wanted, shell_image_list_id, should_fetch_shell_icon,
         should_keep_shell_icon_pixels, should_reload_after_pointer,
         should_reload_after_shell_event, should_request_shell_icon, should_show_first_run_balloon,
         small_icon_px, step, svg_sharp_max_pixels, svg_target_from_opening, tick_elapsed_ms,
@@ -70,8 +72,8 @@ mod win {
         SelectionTarget, SessionPhase, ShellIconPixels, ShellSurface, ShowGate, ShowOutcome,
         SizeGrip, SizeMemory, SvgLimits, SvgTarget, SvgZoomEffect, SvgZoomEvent, SvgZoomSession,
         SvgZoomSnap, TrackedKey, Typeahead, TypeaheadKey, WindowKind, ZoomHold, ZoomKey, ZoomOp,
-        BALLOON_BODY, BALLOON_TIMEOUT_MS, BALLOON_TITLE, CLASS_CABINET, CLASS_DIALOG,
-        CLASS_PROGMAN, CLASS_WORKERW, DESKTOP_SELECTION_TIMEOUT_MS, FIRST_RUN_SHOWN,
+        BALLOON_BODY, BALLOON_TIMEOUT_MS, BALLOON_TITLE, CHECKER_LIGHT, CHECKER_MID, CLASS_CABINET,
+        CLASS_DIALOG, CLASS_PROGMAN, CLASS_WORKERW, DESKTOP_SELECTION_TIMEOUT_MS, FIRST_RUN_SHOWN,
         FIRST_RUN_SUBKEY, FIRST_RUN_VALUE_NAME, ICON_RESOURCE_ID, NAV_RELOAD_DELAY_MS,
         SHELL_ICON_TIMEOUT_MS, SHELL_ICON_WORKER_CAP, SVG_MAX_FILE_BYTES, VERSION,
     };
@@ -86,17 +88,18 @@ mod win {
     };
     use windows::Win32::Graphics::Gdi::{
         AlphaBlend, BeginPaint, BitBlt, ClientToScreen, CreateCompatibleBitmap, CreateCompatibleDC,
-        CreateDIBSection, CreateFontW, CreatePen, CreateSolidBrush, DeleteDC, DeleteObject,
-        DrawTextW, EndPaint, ExcludeClipRect, FillRect, GetDC, GetDIBits, GetMonitorInfoW,
-        GetObjectW, GetSysColorBrush, GetTextFaceW, IntersectClipRect, InvalidateRect,
-        MonitorFromPoint, MonitorFromWindow, ReleaseDC, RestoreDC, RoundRect, SaveDC,
-        ScreenToClient, SelectObject, SetBkMode, SetBrushOrgEx, SetStretchBltMode, SetTextColor,
-        StretchDIBits, AC_SRC_ALPHA, AC_SRC_OVER, BITMAP, BITMAPINFO, BITMAPINFOHEADER, BI_RGB,
-        BLENDFUNCTION, CLEARTYPE_QUALITY, COLOR_WINDOW, DEFAULT_CHARSET, DIB_RGB_COLORS,
-        DRAW_TEXT_FORMAT, DT_CALCRECT, DT_CENTER, DT_END_ELLIPSIS, DT_NOPREFIX, DT_SINGLELINE,
-        DT_VCENTER, DT_WORDBREAK, FF_MODERN, FF_SWISS, FIXED_PITCH, FW_NORMAL, FW_SEMIBOLD,
-        HALFTONE, HBITMAP, HDC, HFONT, HGDIOBJ, MONITORINFO, MONITOR_DEFAULTTONEAREST, PAINTSTRUCT,
-        PS_SOLID, RGBQUAD, SRCCOPY, TRANSPARENT, VARIABLE_PITCH,
+        CreateDIBSection, CreateFontW, CreatePatternBrush, CreatePen, CreateSolidBrush, DeleteDC,
+        DeleteObject, DrawTextW, EndPaint, ExcludeClipRect, FillRect, GetDC, GetDIBits,
+        GetMonitorInfoW, GetObjectW, GetSysColorBrush, GetTextFaceW, IntersectClipRect,
+        InvalidateRect, MonitorFromPoint, MonitorFromWindow, ReleaseDC, RestoreDC, RoundRect,
+        SaveDC, ScreenToClient, SelectObject, SetBkMode, SetBrushOrgEx, SetStretchBltMode,
+        SetTextColor, StretchDIBits, UnrealizeObject, AC_SRC_ALPHA, AC_SRC_OVER, BITMAP,
+        BITMAPINFO, BITMAPINFOHEADER, BI_RGB, BLENDFUNCTION, CLEARTYPE_QUALITY, COLOR_WINDOW,
+        DEFAULT_CHARSET, DIB_RGB_COLORS, DRAW_TEXT_FORMAT, DT_CALCRECT, DT_CENTER, DT_END_ELLIPSIS,
+        DT_NOPREFIX, DT_SINGLELINE, DT_VCENTER, DT_WORDBREAK, FF_MODERN, FF_SWISS, FIXED_PITCH,
+        FW_NORMAL, FW_SEMIBOLD, HALFTONE, HBITMAP, HBRUSH, HDC, HFONT, HGDIOBJ, MONITORINFO,
+        MONITOR_DEFAULTTONEAREST, PAINTSTRUCT, PS_SOLID, RGBQUAD, SRCCOPY, TRANSPARENT,
+        VARIABLE_PITCH,
     };
     use windows::Win32::Storage::FileSystem::{FILE_ATTRIBUTE_NORMAL, WIN32_FIND_DATAW};
     use windows::Win32::System::Com::{
@@ -436,6 +439,35 @@ mod win {
         svg_zoom: SvgZoomSession,
         /// A finished raster waiting until the pan or border drag ends.
         svg_zoom_held: Option<HeldSharpSvg>,
+        /// Checkerboard pattern brush. One per cell size for the process.
+        /// Rebuilt only when the monitor DPI changes that size. Opaque
+        /// pictures never create it.
+        checker: Option<CheckerBrush>,
+        /// Premultiplied DIB for the transparent picture currently shown.
+        /// Built once per bitmap so pan and zoom do not copy pixels. Opaque
+        /// pictures leave this empty.
+        image_blend: Option<ImageBlend>,
+    }
+
+    /// Cached GDI pattern for the transparency grid. The bitmap must outlive
+    /// the brush: `CreatePatternBrush` does not copy it.
+    struct CheckerBrush {
+        cell_px: i32,
+        brush: HBRUSH,
+        bitmap: HBITMAP,
+    }
+
+    /// Source for `AlphaBlend` of one transparent image. The DIB stays
+    /// selected into `mem` until the cache is dropped. The `Arc` is held so
+    /// a later picture cannot reuse the same allocation address and match a
+    /// stale cache entry.
+    struct ImageBlend {
+        image: Arc<DecodedImage>,
+        mem: HDC,
+        dib: HBITMAP,
+        previous: HGDIOBJ,
+        width: i32,
+        height: i32,
     }
 
     /// Pointer position at mouse-down and the pan at that moment.
@@ -635,6 +667,8 @@ mod win {
             shell_icon: ShellIconState::default(),
             svg_zoom: SvgZoomSession::default(),
             svg_zoom_held: None,
+            checker: None,
+            image_blend: None,
         })));
         APP.store(app, Ordering::Release);
 
@@ -1930,6 +1964,9 @@ mod win {
                         publish_image_visible(None);
                     }
                 });
+                // The picture is gone. Drop the blend DIB. Keep the small
+                // pattern brush for the next transparent preview.
+                release_image_blend();
                 LRESULT(0)
             }
             _ => unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) },
@@ -2886,8 +2923,9 @@ mod win {
     }
 
     /// Replace the SVG pixels only. `source_*` and [`ImageView`] stay, so the
-    /// header and the pan math do not jump. The old buffer is freed off this
-    /// thread when it is large.
+    /// header and the pan math do not jump. The blend bitmap is released
+    /// first: it holds a clone of the previous pixels, and the old buffer is
+    /// freed off this thread when it is large.
     fn install_sharp_svg(file_gen: u64, width: u32, height: u32, image: DecodedImage) -> bool {
         if image.width != width || image.height != height || !sharp_bgra_ok(&image) {
             drop_svg_bitmap(image);
@@ -2914,11 +2952,13 @@ mod win {
                 source_height: slot.source_height,
                 format: ImageFormat::Svg,
                 bgra: image.bgra,
+                fully_opaque: image.fully_opaque,
             });
             Ok(std::mem::replace(slot, next))
         });
         match swapped {
             Ok(old) => {
+                release_image_blend();
                 drop_svg_arc(old);
                 let hwnd = with_app(|app| app.preview_hwnd);
                 invalidate_preview(hwnd);
@@ -3852,6 +3892,10 @@ mod win {
             let Some(hwnd) = create_preview_window(anchor, instance, dpi, &presented) else {
                 return false;
             };
+            // No window was showing. A leftover blend is for a picture that
+            // is already gone. The same `Arc` is kept, which does not happen
+            // on this path unless that bitmap is the one about to be shown.
+            release_stale_image_blend(presented_image(&presented));
             // Publish before the edit is created so parent messages, including
             // a size from the child, hit `preview_proc`. Latch the PDF image
             // opening here: a later IO error reuses this HWND and must not
@@ -3900,6 +3944,10 @@ mod win {
             set_text(existing, &title);
             // A new load starts at fit. The previous file's zoom does not carry over.
             end_image_pan();
+            // The picture on screen is about to change. Drop the blend copy
+            // before the next paint allocates another one. The same `Arc`
+            // keeps its copy.
+            release_stale_image_blend(presented_image(&presented));
             with_app_mut(|app| {
                 app.presented = Some(paint_presented(&presented));
                 app.image_view = reset_for_new_image(app.image_view);
@@ -3992,6 +4040,13 @@ mod win {
                 header: header.clone(),
                 rtf: std::sync::Arc::clone(rtf),
             },
+        }
+    }
+
+    fn presented_image(presented: &Presented) -> Option<&Arc<DecodedImage>> {
+        match presented {
+            Presented::Image { image, .. } => Some(image),
+            _ => None,
         }
     }
 
@@ -5371,15 +5426,19 @@ mod win {
             },
             rgb(210, 210, 210),
         );
-        if let Some(image) = snap.image.as_deref() {
+        if let Some(image) = snap.image.as_ref() {
             paint_image(dc, image, &body, dpi, snap.image_view);
-        } else if let Some(message) = snap.message.as_deref() {
-            if snap.reserve_shell_icon {
-                paint_unsupported_body(hwnd, dc, message, body, pad, width, snap);
-            } else {
-                let area = message_body_area(body, pad, width);
-                paint_message(dc, message, area, snap.header_font);
-                with_app_mut(|app| app.shell_icon.last_icon_rect = None);
+        } else {
+            // Text, Markdown, and messages do not keep a blend DIB around.
+            release_image_blend();
+            if let Some(message) = snap.message.as_deref() {
+                if snap.reserve_shell_icon {
+                    paint_unsupported_body(hwnd, dc, message, body, pad, width, snap);
+                } else {
+                    let area = message_body_area(body, pad, width);
+                    paint_message(dc, message, area, snap.header_font);
+                    with_app_mut(|app| app.shell_icon.last_icon_rect = None);
+                }
             }
         }
     }
@@ -5472,7 +5531,13 @@ mod win {
     /// Draw `image` in `body` at the current zoom. The background is filled
     /// around the destination so a resize does not wipe the bitmap before the
     /// stretch. The clip is the body, so a zoomed picture cannot cover the header.
-    fn paint_image(dc: HDC, image: &DecodedImage, body: &RECT, dpi: u32, view: ImageView) {
+    ///
+    /// An opaque bitmap takes the `StretchDIBits` path and does not touch the
+    /// pattern brush or the blend bitmap. A bitmap with transparent samples
+    /// is blended over the checkerboard, which is filled only in the
+    /// destination rectangle. If that blend cannot be created, the pixels are
+    /// flattened over white and stretched, so a clear sample stays white.
+    fn paint_image(dc: HDC, image: &Arc<DecodedImage>, body: &RECT, dpi: u32, view: ImageView) {
         let frame = ImageFrame {
             body: PxRect {
                 left: body.left,
@@ -5501,6 +5566,7 @@ mod win {
             && pixels > 0
             && pixels <= image.bgra.len() as u64;
         if !drawable {
+            release_image_blend();
             fill_rect(dc, body, rgb(255, 255, 255));
             return;
         }
@@ -5516,6 +5582,131 @@ mod win {
         fill_rect(dc, body, rgb(255, 255, 255));
         if saved != 0 {
             let _ = unsafe { RestoreDC(dc, saved) };
+        }
+        if image.fully_opaque {
+            // No pattern brush and no blend DIB. Same stretch as before.
+            release_image_blend();
+            stretch_image_bgra(dc, image, dest, src_w, src_h);
+        } else {
+            paint_transparent_image(dc, image, body, dest, dpi);
+        }
+        if clip != 0 {
+            let _ = unsafe { RestoreDC(dc, clip) };
+        }
+    }
+
+    /// Checkerboard in the destination, then the premultiplied bitmap blended
+    /// over it. The brush is the cached pattern. Pan only changes the origin.
+    /// A failed blend does not stretch the premultiplied buffer: that would
+    /// paint a clear pixel black.
+    fn paint_transparent_image(
+        dc: HDC,
+        image: &Arc<DecodedImage>,
+        body: &RECT,
+        dest: PxRect,
+        dpi: u32,
+    ) {
+        let body_px = PxRect {
+            left: body.left,
+            top: body.top,
+            right: body.right,
+            bottom: body.bottom,
+        };
+        if let Some(bounds) = checkerboard_bounds(body_px, dest) {
+            if let Some((brush, cell)) = checker_brush_for(dc, dpi) {
+                let (origin_x, origin_y) = checker_brush_origin(dest.left, dest.top, cell);
+                let fill = RECT {
+                    left: bounds.left,
+                    top: bounds.top,
+                    right: bounds.right,
+                    bottom: bounds.bottom,
+                };
+                unsafe {
+                    // The origin applies to the next selection. `FillRect`
+                    // selects the cached brush. `UnrealizeObject` drops a
+                    // previous realisation so a pan can move the phase.
+                    let _ = UnrealizeObject(brush);
+                    let _ = SetBrushOrgEx(dc, origin_x, origin_y, None);
+                    let _ = FillRect(dc, &fill, brush);
+                    let _ = SetBrushOrgEx(dc, 0, 0, None);
+                }
+            } else {
+                fill_rect(
+                    dc,
+                    &RECT {
+                        left: bounds.left,
+                        top: bounds.top,
+                        right: bounds.right,
+                        bottom: bounds.bottom,
+                    },
+                    rgb(255, 255, 255),
+                );
+            }
+        }
+        let src_w = i32::try_from(image.width).unwrap_or(0);
+        let src_h = i32::try_from(image.height).unwrap_or(0);
+        if blend_premultiplied(dc, image, dest) {
+            return;
+        }
+        let Some(stored) = stored_bgra(image, src_w, src_h) else {
+            fill_dest_white(dc, dest);
+            return;
+        };
+        // Allocated only when the blend DIB or `AlphaBlend` failed.
+        match premultiplied_bgra_over_white(stored) {
+            Ok(flat) => stretch_bgra_slice(dc, &flat, dest, src_w, src_h),
+            Err(_) => fill_dest_white(dc, dest),
+        }
+    }
+
+    fn stretch_image_bgra(dc: HDC, image: &DecodedImage, dest: PxRect, src_w: i32, src_h: i32) {
+        let Some(stored) = stored_bgra(image, src_w, src_h) else {
+            fill_dest_white(dc, dest);
+            return;
+        };
+        stretch_bgra_slice(dc, stored, dest, src_w, src_h);
+    }
+
+    fn stored_bgra(image: &DecodedImage, src_w: i32, src_h: i32) -> Option<&[u8]> {
+        let nbytes = (src_w as usize)
+            .checked_mul(src_h as usize)?
+            .checked_mul(4)?;
+        image.bgra.get(..nbytes)
+    }
+
+    fn fill_dest_white(dc: HDC, dest: PxRect) {
+        fill_rect(
+            dc,
+            &RECT {
+                left: dest.left,
+                top: dest.top,
+                right: dest.right,
+                bottom: dest.bottom,
+            },
+            rgb(255, 255, 255),
+        );
+    }
+
+    /// `StretchDIBits` of opaque BGRA. The return value is ignored: a zero
+    /// result has been reported for a blit that still drew, and painting
+    /// white over that would blank the picture. A missing buffer fills the
+    /// destination white instead, because the letterbox fill excluded it.
+    fn stretch_bgra_slice(dc: HDC, bgra: &[u8], dest: PxRect, src_w: i32, src_h: i32) {
+        let dest_w = dest.width();
+        let dest_h = dest.height();
+        if dest_w <= 0 || dest_h <= 0 || src_w <= 0 || src_h <= 0 {
+            return;
+        }
+        let Some(nbytes) = (src_w as usize)
+            .checked_mul(src_h as usize)
+            .and_then(|n| n.checked_mul(4))
+        else {
+            fill_dest_white(dc, dest);
+            return;
+        };
+        if bgra.len() < nbytes {
+            fill_dest_white(dc, dest);
+            return;
         }
         let mut info = BITMAPINFO::default();
         info.bmiHeader.biSize = std::mem::size_of::<BITMAPINFOHEADER>() as u32;
@@ -5537,15 +5728,275 @@ mod win {
                 0,
                 src_w,
                 src_h,
-                Some(image.bgra.as_ptr().cast()),
+                Some(bgra.as_ptr().cast()),
                 &info,
                 DIB_RGB_COLORS,
                 SRCCOPY,
             );
         }
-        if clip != 0 {
-            let _ = unsafe { RestoreDC(dc, clip) };
+    }
+
+    fn blend_premultiplied(dc: HDC, image: &Arc<DecodedImage>, dest: PxRect) -> bool {
+        let Some((mem, src_w, src_h)) = image_blend_source(dc, image) else {
+            return false;
+        };
+        let dest_w = dest.width();
+        let dest_h = dest.height();
+        if dest_w <= 0 || dest_h <= 0 || src_w <= 0 || src_h <= 0 {
+            return false;
         }
+        let blend = BLENDFUNCTION {
+            BlendOp: AC_SRC_OVER as u8,
+            BlendFlags: 0,
+            SourceConstantAlpha: 255,
+            AlphaFormat: AC_SRC_ALPHA as u8,
+        };
+        // `AlphaBlend` returns `BOOL`, not `Result`.
+        unsafe {
+            AlphaBlend(
+                dc, dest.left, dest.top, dest_w, dest_h, mem, 0, 0, src_w, src_h, blend,
+            )
+            .as_bool()
+        }
+    }
+
+    /// Pattern brush for `dpi`, created on the first transparent paint and
+    /// again only when [`checker_cell_px`] changes.
+    fn checker_brush_for(dc: HDC, dpi: u32) -> Option<(HBRUSH, i32)> {
+        let cell = checker_cell_px(dpi);
+        let cached = with_app(|app| {
+            app.checker.as_ref().and_then(|cached| {
+                if cached.cell_px == cell && !cached.brush.is_invalid() {
+                    Some(cached.brush)
+                } else {
+                    None
+                }
+            })
+        });
+        if let Some(brush) = cached {
+            return Some((brush, cell));
+        }
+        let built = create_checker_brush(dc, cell)?;
+        let previous = with_app_mut(|app| app.checker.replace(built));
+        if let Some(previous) = previous {
+            delete_checker_brush(previous);
+        }
+        let brush = with_app(|app| app.checker.as_ref().map(|cached| cached.brush))?;
+        Some((brush, cell))
+    }
+
+    fn create_checker_brush(dc: HDC, cell: i32) -> Option<CheckerBrush> {
+        let side = checker_pattern_side_px(cell)?;
+        let mid_rects = checker_pattern_mid_rects(cell)?;
+        if side <= 0 {
+            return None;
+        }
+        unsafe {
+            let mem = CreateCompatibleDC(dc);
+            if mem.is_invalid() {
+                return None;
+            }
+            let bitmap = CreateCompatibleBitmap(dc, side, side);
+            if bitmap.is_invalid() {
+                let _ = DeleteDC(mem);
+                return None;
+            }
+            let previous = SelectObject(mem, bitmap);
+            if previous.is_invalid() {
+                let _ = DeleteObject(bitmap);
+                let _ = DeleteDC(mem);
+                return None;
+            }
+            fill_rect(
+                mem,
+                &RECT {
+                    left: 0,
+                    top: 0,
+                    right: side,
+                    bottom: side,
+                },
+                rgb_of(CHECKER_LIGHT),
+            );
+            for rect in mid_rects {
+                fill_rect(
+                    mem,
+                    &RECT {
+                        left: rect.left,
+                        top: rect.top,
+                        right: rect.right,
+                        bottom: rect.bottom,
+                    },
+                    rgb_of(CHECKER_MID),
+                );
+            }
+            let _ = SelectObject(mem, previous);
+            let _ = DeleteDC(mem);
+            let brush = CreatePatternBrush(bitmap);
+            if brush.is_invalid() {
+                let _ = DeleteObject(bitmap);
+                return None;
+            }
+            Some(CheckerBrush {
+                cell_px: cell,
+                brush,
+                bitmap,
+            })
+        }
+    }
+
+    fn discard_checker_brush() {
+        if let Some(checker) = with_app_mut(|app| app.checker.take()) {
+            delete_checker_brush(checker);
+        }
+    }
+
+    fn delete_checker_brush(checker: CheckerBrush) {
+        unsafe {
+            // The brush references the bitmap. Delete the brush first.
+            if !checker.brush.is_invalid() {
+                let _ = DeleteObject(checker.brush);
+            }
+            if !checker.bitmap.is_invalid() {
+                let _ = DeleteObject(checker.bitmap);
+            }
+        }
+    }
+
+    fn image_blend_source(dc: HDC, image: &Arc<DecodedImage>) -> Option<(HDC, i32, i32)> {
+        let cached = with_app(|app| {
+            app.image_blend.as_ref().and_then(|blend| {
+                if Arc::ptr_eq(&blend.image, image) && !blend.mem.is_invalid() {
+                    Some((blend.mem, blend.width, blend.height))
+                } else {
+                    None
+                }
+            })
+        });
+        if let Some(cached) = cached {
+            return Some(cached);
+        }
+        let created = create_image_blend(dc, image)?;
+        let previous = with_app_mut(|app| app.image_blend.replace(created));
+        if let Some(previous) = previous {
+            delete_image_blend(previous);
+        }
+        with_app(|app| {
+            app.image_blend.as_ref().and_then(|blend| {
+                if Arc::ptr_eq(&blend.image, image) && !blend.mem.is_invalid() {
+                    Some((blend.mem, blend.width, blend.height))
+                } else {
+                    None
+                }
+            })
+        })
+    }
+
+    fn create_image_blend(dc: HDC, image: &Arc<DecodedImage>) -> Option<ImageBlend> {
+        let src_w = i32::try_from(image.width).ok()?;
+        let src_h = i32::try_from(image.height).ok()?;
+        if src_w <= 0 || src_h <= 0 {
+            return None;
+        }
+        let nbytes = (src_w as usize)
+            .checked_mul(src_h as usize)?
+            .checked_mul(4)?;
+        if image.bgra.len() < nbytes {
+            return None;
+        }
+        unsafe {
+            let mem = CreateCompatibleDC(dc);
+            if mem.is_invalid() {
+                return None;
+            }
+            let mut bits: *mut core::ffi::c_void = std::ptr::null_mut();
+            let mut bmi = BITMAPINFO::default();
+            bmi.bmiHeader.biSize = std::mem::size_of::<BITMAPINFOHEADER>() as u32;
+            bmi.bmiHeader.biWidth = src_w;
+            bmi.bmiHeader.biHeight = src_h.saturating_neg();
+            bmi.bmiHeader.biPlanes = 1;
+            bmi.bmiHeader.biBitCount = 32;
+            bmi.bmiHeader.biCompression = BI_RGB.0;
+            let dib = match CreateDIBSection(
+                mem,
+                &bmi,
+                DIB_RGB_COLORS,
+                &mut bits,
+                HANDLE::default(),
+                0,
+            ) {
+                Ok(dib) if !dib.is_invalid() && !bits.is_null() => dib,
+                Ok(dib) => {
+                    if !dib.is_invalid() {
+                        let _ = DeleteObject(dib);
+                    }
+                    let _ = DeleteDC(mem);
+                    return None;
+                }
+                Err(_) => {
+                    let _ = DeleteDC(mem);
+                    return None;
+                }
+            };
+            std::ptr::copy_nonoverlapping(image.bgra.as_ptr(), bits.cast::<u8>(), nbytes);
+            let previous = SelectObject(mem, dib);
+            if previous.is_invalid() {
+                let _ = DeleteObject(dib);
+                let _ = DeleteDC(mem);
+                return None;
+            }
+            Some(ImageBlend {
+                image: Arc::clone(image),
+                mem,
+                dib,
+                previous,
+                width: src_w,
+                height: src_h,
+            })
+        }
+    }
+
+    fn release_image_blend() {
+        if let Some(blend) = with_app_mut(|app| app.image_blend.take()) {
+            delete_image_blend(blend);
+        }
+    }
+
+    /// Drop the blend bitmap when `next` is not the image it was built for.
+    /// `None` (text, Markdown, or a message) always drops it. The same `Arc`
+    /// keeps the copy, so pan, zoom, and a refresh of that picture do not
+    /// allocate it again.
+    fn release_stale_image_blend(next: Option<&Arc<DecodedImage>>) {
+        let stale = with_app(|app| {
+            app.image_blend.as_ref().is_some_and(|blend| match next {
+                Some(image) => !Arc::ptr_eq(&blend.image, image),
+                None => true,
+            })
+        });
+        if stale {
+            release_image_blend();
+        }
+    }
+
+    fn delete_image_blend(blend: ImageBlend) {
+        unsafe {
+            if !blend.mem.is_invalid() && !blend.previous.is_invalid() {
+                let _ = SelectObject(blend.mem, blend.previous);
+            }
+            if !blend.dib.is_invalid() {
+                let _ = DeleteObject(blend.dib);
+            }
+            if !blend.mem.is_invalid() {
+                let _ = DeleteDC(blend.mem);
+            }
+        }
+    }
+
+    fn rgb_of(colour: spacepeek::Rgb) -> COLORREF {
+        rgb(
+            u32::from(colour.r),
+            u32::from(colour.g),
+            u32::from(colour.b),
+        )
     }
 
     fn paint_message(dc: HDC, message: &str, area: RECT, font: HFONT) {
@@ -6648,6 +7099,8 @@ mod win {
         });
         sync_watch_timer();
         hide_preview(false);
+        release_image_blend();
+        discard_checker_brush();
         discard_current_font();
         remove_tray_icon(hwnd);
         unsafe {

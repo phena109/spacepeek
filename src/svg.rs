@@ -43,9 +43,10 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use flate2::read::GzDecoder;
-use resvg::tiny_skia::{Color, Pixmap, Transform};
+use resvg::tiny_skia::{Pixmap, Transform};
 use resvg::usvg::{self, ImageHrefResolver, ImageKind, Options, Tree};
 
+use crate::checkerboard::premultiplied_rgba_to_bgra;
 use crate::chrome::{scaled_header_height, LogicalSize};
 use crate::geometry::effective_dpi;
 use crate::image_preview::{fit_size, DecodedImage, ImageFormat, ImageLimits};
@@ -751,20 +752,17 @@ fn rasterize_tree(tree: &Tree, limits: &SvgLimits) -> Result<DecodedImage, SvgEr
     let out = svg_output_size(size.width(), size.height(), limits)?;
     let mut pixmap =
         Pixmap::new(out.render_width, out.render_height).ok_or(SvgError::InvalidSize)?;
-    pixmap.fill(Color::WHITE);
     let sx = out.render_width as f32 / size.width();
     let sy = out.render_height as f32 / size.height();
     let transform = Transform::from_scale(sx, sy);
     resvg::render(tree, transform, &mut pixmap.as_mut());
-    let bgra = pixmap_to_bgra_on_white(&pixmap);
-    Ok(DecodedImage {
-        width: out.render_width,
-        height: out.render_height,
-        source_width: out.source_width,
-        source_height: out.source_height,
-        format: ImageFormat::Svg,
-        bgra,
-    })
+    decoded_from_pixmap(
+        &pixmap,
+        out.render_width,
+        out.render_height,
+        out.source_width,
+        out.source_height,
+    )
 }
 
 /// Rasterise `tree` into an explicit pixmap. The pixel cap is checked again
@@ -785,45 +783,42 @@ fn rasterize_tree_at(
     let size = tree.size();
     let out = svg_output_size(size.width(), size.height(), limits)?;
     let mut pixmap = Pixmap::new(render_width, render_height).ok_or(SvgError::InvalidSize)?;
-    pixmap.fill(Color::WHITE);
     let sx = render_width as f32 / size.width();
     let sy = render_height as f32 / size.height();
     let transform = Transform::from_scale(sx, sy);
     resvg::render(tree, transform, &mut pixmap.as_mut());
-    let bgra = pixmap_to_bgra_on_white(&pixmap);
-    Ok(DecodedImage {
-        width: render_width,
-        height: render_height,
-        source_width: out.source_width,
-        source_height: out.source_height,
-        format: ImageFormat::Svg,
-        bgra,
-    })
+    decoded_from_pixmap(
+        &pixmap,
+        render_width,
+        render_height,
+        out.source_width,
+        out.source_height,
+    )
 }
 
-/// Premultiplied RGBA (tiny-skia) onto white, written B, G, R, 255.
-fn pixmap_to_bgra_on_white(pixmap: &Pixmap) -> Vec<u8> {
-    let src = pixmap.data();
-    let mut bgra = Vec::with_capacity(src.len());
-    for px in src.chunks_exact(4) {
-        let r = px[0];
-        let g = px[1];
-        let b = px[2];
-        let a = px[3];
-        if a == 255 {
-            bgra.push(b);
-            bgra.push(g);
-            bgra.push(r);
-            bgra.push(255);
-        } else {
-            let inv = 255 - a;
-            bgra.push(b.saturating_add(inv));
-            bgra.push(g.saturating_add(inv));
-            bgra.push(r.saturating_add(inv));
-            bgra.push(255);
-        }
-    }
-    bgra
+/// Premultiplied RGBA (tiny-skia) to premultiplied BGRA.
+///
+/// The pixmap is left transparent where the SVG did not paint, so a later
+/// checkerboard can show through. Opaque pixels keep their colour. The
+/// opacity flag is computed in this pass.
+fn decoded_from_pixmap(
+    pixmap: &Pixmap,
+    width: u32,
+    height: u32,
+    source_width: u32,
+    source_height: u32,
+) -> Result<DecodedImage, SvgError> {
+    let (bgra, opacity) =
+        premultiplied_rgba_to_bgra(pixmap.data()).map_err(|_| SvgError::InvalidSize)?;
+    Ok(DecodedImage {
+        width,
+        height,
+        source_width,
+        source_height,
+        format: ImageFormat::Svg,
+        bgra,
+        fully_opaque: opacity.skips_checkerboard(),
+    })
 }
 
 /// Parse and render `bytes` at the fit size in `limits.target`.
@@ -1147,6 +1142,26 @@ mod tests {
         assert!(px[1] < 40, "green {}", px[1]);
         assert!(px[2] < 40, "red {}", px[2]);
         assert_eq!(px[3], 255);
+    }
+
+    #[test]
+    fn opaque_svg_skips_the_backdrop_and_a_hole_keeps_alpha() {
+        let solid = render(
+            r#"<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8" shape-rendering="crispEdges"><rect width="8" height="8" fill="blue"/></svg>"#,
+        )
+        .unwrap();
+        assert!(solid.fully_opaque);
+        assert_eq!(pixel(&solid, 0, 0)[3], 255);
+        assert_eq!(pixel(&solid, 7, 7)[3], 255);
+
+        let hole = render(
+            r#"<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8" shape-rendering="crispEdges"><rect width="4" height="8" fill="blue"/></svg>"#,
+        )
+        .unwrap();
+        assert!(!hole.fully_opaque);
+        let painted = pixel(&hole, 1, 4);
+        assert!(painted[0] > 200 && painted[3] == 255, "{painted:?}");
+        assert_eq!(pixel(&hole, 6, 4), [0, 0, 0, 0]);
     }
 
     #[test]

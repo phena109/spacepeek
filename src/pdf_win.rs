@@ -298,6 +298,9 @@ fn copy_bitmap(
         source_height: px.source_height,
         format: ImageFormat::Pdf,
         bgra: bgra?,
+        // `pack_bgra_rows` flattens alpha onto white. The page is opaque,
+        // so the checkerboard stays off unless a future pack keeps alpha.
+        fully_opaque: true,
     })
 }
 
