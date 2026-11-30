@@ -40,11 +40,7 @@ pub fn resolve_dialog_item(folder: &Path, name: &str) -> Option<PathBuf> {
 
 /// [`resolve_dialog_item`] with an explicit scan cap. `scan_cap` of zero
 /// skips the directory walk. The exact-name check still runs.
-pub fn resolve_dialog_item_limited(
-    folder: &Path,
-    name: &str,
-    scan_cap: usize,
-) -> Option<PathBuf> {
+pub fn resolve_dialog_item_limited(folder: &Path, name: &str, scan_cap: usize) -> Option<PathBuf> {
     if !dialog_item_name_ok(name) {
         return None;
     }
@@ -55,17 +51,18 @@ pub fn resolve_dialog_item_limited(
     let target = name.to_lowercase();
     let entries = read_dir(folder).ok()?;
     let mut found = None;
-    let mut scanned = 0usize;
-    for entry in entries {
+    for (scanned, entry) in entries.enumerate() {
         if scanned >= scan_cap {
             break;
         }
-        scanned += 1;
         let Ok(entry) = entry else {
             continue;
         };
         let file_name = entry.file_name();
-        let Some(stem) = Path::new(&file_name).file_stem().and_then(|stem| stem.to_str()) else {
+        let Some(stem) = Path::new(&file_name)
+            .file_stem()
+            .and_then(|stem| stem.to_str())
+        else {
             continue;
         };
         if stem.to_lowercase() == target {
@@ -102,7 +99,9 @@ fn address_path_start(text: &str) -> Option<usize> {
 
 fn drive_at(text: &str) -> bool {
     let mut chars = text.chars();
-    chars.next().is_some_and(|letter| letter.is_ascii_alphabetic())
+    chars
+        .next()
+        .is_some_and(|letter| letter.is_ascii_alphabetic())
         && chars.next() == Some(':')
         && chars.next() == Some('\\')
 }
@@ -118,10 +117,10 @@ fn unc_at(text: &str) -> bool {
     if server.is_empty() || server.contains('/') {
         return false;
     }
-    match after.split(['\\', '/']).next() {
-        Some(share) if !share.is_empty() => true,
-        _ => false,
-    }
+    matches!(
+        after.split(['\\', '/']).next(),
+        Some(share) if !share.is_empty()
+    )
 }
 
 #[cfg(test)]
@@ -147,7 +146,10 @@ mod tests {
                 Some(r"\\files\public\docs"),
             ),
             (r"\\server\share\", Some(r"\\server\share\")),
-            (r"prefix \\server\share and C:\later", Some(r"\\server\share and C:\later")),
+            (
+                r"prefix \\server\share and C:\later",
+                Some(r"\\server\share and C:\later"),
+            ),
             ("Address: Libraries\\Documents", None),
             ("This PC", None),
             ("Quick access", None),
@@ -231,10 +233,7 @@ mod tests {
             "foo/../../etc/passwd",
             "..\\..\\secret",
         ] {
-            assert!(
-                resolve_dialog_item(dir.path(), name).is_none(),
-                "{name:?}"
-            );
+            assert!(resolve_dialog_item(dir.path(), name).is_none(), "{name:?}");
         }
     }
 

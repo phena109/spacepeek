@@ -2337,12 +2337,8 @@ mod tests {
     }
 
     fn dialog_hook(phase: SessionPhase) -> HookContext {
-        let surface = classify_shell_surface(
-            CLASS_DIALOG,
-            CLASS_EXPLORER_LIST,
-            CLASS_DEF_VIEW,
-            None,
-        );
+        let surface =
+            classify_shell_surface(CLASS_DIALOG, CLASS_EXPLORER_LIST, CLASS_DEF_VIEW, None);
         HookContext {
             phase,
             explorer_list_focused: surface.list_focused(),
@@ -2402,7 +2398,13 @@ mod tests {
                 None,
                 ShellSurface::Other,
             ),
-            (CLASS_DIALOG, "Button", CLASS_DIALOG, None, ShellSurface::Other),
+            (
+                CLASS_DIALOG,
+                "Button",
+                CLASS_DIALOG,
+                None,
+                ShellSurface::Other,
+            ),
             (
                 CLASS_DIALOG,
                 CLASS_EXPLORER_LIST,
@@ -2472,7 +2474,9 @@ mod tests {
             );
         }
         assert!(ShellSurface::Dialog.list_focused());
-        assert!(!classify_shell_surface(CLASS_DIALOG, CLASS_EXPLORER_LIST, "", None).list_focused());
+        assert!(
+            !classify_shell_surface(CLASS_DIALOG, CLASS_EXPLORER_LIST, "", None).list_focused()
+        );
     }
 
     #[test]
@@ -2492,7 +2496,10 @@ mod tests {
 
         let mut shifted = idle;
         shifted.modifiers.shift = true;
-        assert_eq!(decide_hook_key(&shifted, HookKey::Space), HookDecision::Pass);
+        assert_eq!(
+            decide_hook_key(&shifted, HookKey::Space),
+            HookDecision::Pass
+        );
         let mut ctrl = idle;
         ctrl.modifiers.ctrl = true;
         assert_eq!(decide_hook_key(&ctrl, HookKey::Space), HookDecision::Pass);
@@ -2511,11 +2518,17 @@ mod tests {
         let mut pending = dialog_hook(SessionPhase::Pending);
         pending.origin_is_foreground = true;
         pending.origin_is_dialog = true;
-        assert_eq!(decide_hook_key(&pending, HookKey::Esc), HookDecision::Dismiss);
+        assert_eq!(
+            decide_hook_key(&pending, HookKey::Esc),
+            HookDecision::Dismiss
+        );
 
         let mut visible = pending;
         visible.phase = SessionPhase::Visible;
-        assert_eq!(decide_hook_key(&visible, HookKey::Esc), HookDecision::Dismiss);
+        assert_eq!(
+            decide_hook_key(&visible, HookKey::Esc),
+            HookDecision::Dismiss
+        );
 
         let mut shifted = pending;
         shifted.modifiers.shift = true;

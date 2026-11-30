@@ -48,17 +48,16 @@ mod win {
         accept_shell_icon_result, apply_image_command, center_anchored_size, choose_selected,
         chrome_for_error, chrome_for_text, classify_shell_surface, classify_typeahead_vk,
         close_button_bounds, copy_utf16_z, decide_hook_key, double_click_action, effective_dpi,
-        fallback_type_name, gate_show, hit_test, hook_key_from_vk, icon_inflight_timed_out,
-        icon_mask_stride, icon_spawn_decision, image_view_rect, interpret_dword_flag,
-        is_desktop_host_class, is_selection_pointer_message, large_icon_px,
+        fallback_type_name, folder_from_address_text, gate_show, hit_test, hook_key_from_vk,
+        icon_inflight_timed_out, icon_mask_stride, icon_spawn_decision, image_view_rect,
+        interpret_dword_flag, is_desktop_host_class, is_selection_pointer_message, large_icon_px,
         layout_shell_icon_message, load_text_preview, min_physical_size, nav_reload_remaining,
-        folder_from_address_text, nonempty_path, pack_screen_point, parse_command, place_preview,
-        pointer_over_close, resolve_dialog_item,
+        nonempty_path, pack_screen_point, parse_command, place_preview, pointer_over_close,
         preview_error_from_pdf, preview_from_page, preview_text, reconcile_image_view,
-        reset_for_new_image, scaled_close_width, scaled_detail_font, scaled_font_height,
-        scaled_header_font, scaled_header_height, scaled_header_pad, session_phase,
-        shell_icon_gap_px, shell_icon_min_px, shell_icon_pixel_size_ok, shell_icon_px,
-        shell_icon_size_still_wanted, shell_image_list_id, should_fetch_shell_icon,
+        reset_for_new_image, resolve_dialog_item, scaled_close_width, scaled_detail_font,
+        scaled_font_height, scaled_header_font, scaled_header_height, scaled_header_pad,
+        session_phase, shell_icon_gap_px, shell_icon_min_px, shell_icon_pixel_size_ok,
+        shell_icon_px, shell_icon_size_still_wanted, shell_image_list_id, should_fetch_shell_icon,
         should_keep_shell_icon_pixels, should_reload_after_pointer,
         should_reload_after_shell_event, should_request_shell_icon, should_show_first_run_balloon,
         small_icon_px, step, svg_sharp_max_pixels, svg_target_from_opening, tick_elapsed_ms,
@@ -72,17 +71,15 @@ mod win {
         SizeGrip, SizeMemory, SvgLimits, SvgTarget, SvgZoomEffect, SvgZoomEvent, SvgZoomSession,
         SvgZoomSnap, TrackedKey, Typeahead, TypeaheadKey, WindowKind, ZoomHold, ZoomKey, ZoomOp,
         BALLOON_BODY, BALLOON_TIMEOUT_MS, BALLOON_TITLE, CLASS_CABINET, CLASS_DIALOG,
-        CLASS_PROGMAN,
-        CLASS_WORKERW, DESKTOP_SELECTION_TIMEOUT_MS, FIRST_RUN_SHOWN, FIRST_RUN_SUBKEY,
-        FIRST_RUN_VALUE_NAME, ICON_RESOURCE_ID, NAV_RELOAD_DELAY_MS, SHELL_ICON_TIMEOUT_MS,
-        SHELL_ICON_WORKER_CAP, SVG_MAX_FILE_BYTES, VERSION,
+        CLASS_PROGMAN, CLASS_WORKERW, DESKTOP_SELECTION_TIMEOUT_MS, FIRST_RUN_SHOWN,
+        FIRST_RUN_SUBKEY, FIRST_RUN_VALUE_NAME, ICON_RESOURCE_ID, NAV_RELOAD_DELAY_MS,
+        SHELL_ICON_TIMEOUT_MS, SHELL_ICON_WORKER_CAP, SVG_MAX_FILE_BYTES, VERSION,
     };
-    use windows::core::{w, BSTR, Interface, PCWSTR, VARIANT};
+    use windows::core::{w, Interface, BSTR, PCWSTR, VARIANT};
     use windows::Win32::Foundation::{
         CloseHandle, GetLastError, SetLastError, BOOL, COLORREF, ERROR_ALREADY_EXISTS,
-        ERROR_SUCCESS,
-        E_FAIL, FILETIME, HANDLE, HINSTANCE, HMODULE, HWND, LPARAM, LRESULT, POINT, RECT, SIZE,
-        SYSTEMTIME, WPARAM,
+        ERROR_SUCCESS, E_FAIL, FILETIME, HANDLE, HINSTANCE, HMODULE, HWND, LPARAM, LRESULT, POINT,
+        RECT, SIZE, SYSTEMTIME, WPARAM,
     };
     use windows::Win32::Globalization::{
         GetDateFormatEx, GetTimeFormatEx, DATE_LONGDATE, TIME_NOSECONDS,
@@ -122,9 +119,9 @@ mod win {
     use windows::Win32::UI::Accessibility::{
         CUIAutomation, IUIAutomation, IUIAutomation2, IUIAutomationElement,
         IUIAutomationSelectionItemPattern, IUIAutomationSelectionPattern, SetWinEventHook,
-        TreeScope_Descendants, UnhookWinEvent, UIA_ControlTypePropertyId, UIA_ListControlTypeId,
+        TreeScope_Descendants, UIA_ControlTypePropertyId, UIA_ListControlTypeId,
         UIA_ListItemControlTypeId, UIA_SelectionItemPatternId, UIA_SelectionPatternId,
-        HWINEVENTHOOK,
+        UnhookWinEvent, HWINEVENTHOOK,
     };
     use windows::Win32::UI::Controls::RichEdit::{
         EDITSTREAM, EM_AUTOURLDETECT, EM_EXLIMITTEXT, EM_HIDESELECTION, EM_SETBKGNDCOLOR,
@@ -165,34 +162,33 @@ mod win {
         EnumChildWindows, FindWindowExW, FindWindowW, GetAncestor, GetClassNameW, GetClientRect,
         GetCursorPos, GetForegroundWindow, GetGUIThreadInfo, GetIconInfo, GetMessageW, GetParent,
         GetSystemMetrics, GetWindowRect, GetWindowTextLengthW, GetWindowTextW,
-        GetWindowThreadProcessId, HideCaret,
-        IsWindow, IsWindowVisible, KillTimer, LoadCursorW, LoadImageW, MessageBoxW, MoveWindow,
-        PeekMessageW, PostMessageW, PostQuitMessage, PostThreadMessageW, RegisterClassExW,
-        RegisterWindowMessageW, SendMessageTimeoutW, SendMessageW, SetClassLongPtrW,
-        SetForegroundWindow, SetTimer, SetWindowLongPtrW, SetWindowPos, SetWindowTextW,
-        SetWindowsHookExW, ShowWindow, TrackPopupMenu, TranslateMessage, UnhookWindowsHookEx,
-        WindowFromPoint, CS_DBLCLKS, CS_HREDRAW, CS_VREDRAW, ES_AUTOHSCROLL, ES_AUTOVSCROLL,
-        ES_MULTILINE, ES_READONLY, EVENT_OBJECT_SELECTION, EVENT_OBJECT_SELECTIONWITHIN,
-        EVENT_SYSTEM_FOREGROUND, GA_ROOT, GCLP_HICON, GCLP_HICONSM, GUITHREADINFO, GWLP_WNDPROC,
-        HHOOK, HICON, HMENU, HTBOTTOM, HTBOTTOMLEFT, HTBOTTOMRIGHT, HTCAPTION, HTCLIENT, HTLEFT,
-        HTRIGHT, HTTOP, HTTOPLEFT, HTTOPRIGHT, ICONINFO, ICON_BIG, ICON_SMALL, ICON_SMALL2,
-        IDC_ARROW, IMAGE_FLAGS, IMAGE_ICON, KBDLLHOOKSTRUCT, LLKHF_UP, MA_NOACTIVATE, MB_ICONERROR,
-        MB_ICONINFORMATION, MB_OK, MESSAGEBOX_STYLE, MF_STRING, MINMAXINFO, MSG, MSLLHOOKSTRUCT,
-        PM_NOREMOVE, SB_BOTTOM, SB_PAGEDOWN, SB_PAGEUP, SB_TOP, SMTO_ABORTIFHUNG, SMTO_BLOCK,
-        SM_CXFRAME, SM_CXPADDEDBORDER, SM_CXSCREEN, SM_CYSCREEN, SWP_NOACTIVATE, SWP_NOZORDER,
-        SW_HIDE, SW_SHOWNOACTIVATE, SW_SHOWNORMAL, TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTBUTTON,
-        WH_KEYBOARD_LL, WH_MOUSE_LL, WINDOW_EX_STYLE, WINDOW_STYLE, WINEVENT_OUTOFCONTEXT,
-        WINEVENT_SKIPOWNPROCESS, WMSZ_BOTTOM, WMSZ_BOTTOMLEFT, WMSZ_BOTTOMRIGHT, WMSZ_LEFT,
-        WMSZ_RIGHT, WMSZ_TOP, WMSZ_TOPLEFT, WMSZ_TOPRIGHT, WM_APP, WM_CHAR, WM_CLOSE,
-        WM_CONTEXTMENU, WM_DESTROY, WM_DPICHANGED, WM_ENTERSIZEMOVE, WM_ERASEBKGND,
-        WM_EXITSIZEMOVE, WM_GETMINMAXINFO, WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN,
-        WM_LBUTTONUP, WM_MBUTTONDBLCLK, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEACTIVATE,
-        WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCHITTEST, WM_NCLBUTTONDBLCLK, WM_NCMOUSEMOVE, WM_NULL,
-        WM_PAINT, WM_QUIT, WM_RBUTTONDBLCLK, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETFOCUS, WM_SETFONT,
-        WM_SETICON, WM_SIZE, WM_SIZING, WM_SYSKEYDOWN, WM_SYSKEYUP, WM_TIMER, WM_USER, WM_VSCROLL,
-        WNDCLASSEXW, WNDCLASS_STYLES, WS_CHILD, WS_CLIPCHILDREN, WS_EX_NOACTIVATE,
-        WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_HSCROLL, WS_POPUP, WS_THICKFRAME, WS_VISIBLE,
-        WS_VSCROLL,
+        GetWindowThreadProcessId, HideCaret, IsWindow, IsWindowVisible, KillTimer, LoadCursorW,
+        LoadImageW, MessageBoxW, MoveWindow, PeekMessageW, PostMessageW, PostQuitMessage,
+        PostThreadMessageW, RegisterClassExW, RegisterWindowMessageW, SendMessageTimeoutW,
+        SendMessageW, SetClassLongPtrW, SetForegroundWindow, SetTimer, SetWindowLongPtrW,
+        SetWindowPos, SetWindowTextW, SetWindowsHookExW, ShowWindow, TrackPopupMenu,
+        TranslateMessage, UnhookWindowsHookEx, WindowFromPoint, CS_DBLCLKS, CS_HREDRAW, CS_VREDRAW,
+        ES_AUTOHSCROLL, ES_AUTOVSCROLL, ES_MULTILINE, ES_READONLY, EVENT_OBJECT_SELECTION,
+        EVENT_OBJECT_SELECTIONWITHIN, EVENT_SYSTEM_FOREGROUND, GA_ROOT, GCLP_HICON, GCLP_HICONSM,
+        GUITHREADINFO, GWLP_WNDPROC, HHOOK, HICON, HMENU, HTBOTTOM, HTBOTTOMLEFT, HTBOTTOMRIGHT,
+        HTCAPTION, HTCLIENT, HTLEFT, HTRIGHT, HTTOP, HTTOPLEFT, HTTOPRIGHT, ICONINFO, ICON_BIG,
+        ICON_SMALL, ICON_SMALL2, IDC_ARROW, IMAGE_FLAGS, IMAGE_ICON, KBDLLHOOKSTRUCT, LLKHF_UP,
+        MA_NOACTIVATE, MB_ICONERROR, MB_ICONINFORMATION, MB_OK, MESSAGEBOX_STYLE, MF_STRING,
+        MINMAXINFO, MSG, MSLLHOOKSTRUCT, PM_NOREMOVE, SB_BOTTOM, SB_PAGEDOWN, SB_PAGEUP, SB_TOP,
+        SMTO_ABORTIFHUNG, SMTO_BLOCK, SM_CXFRAME, SM_CXPADDEDBORDER, SM_CXSCREEN, SM_CYSCREEN,
+        SWP_NOACTIVATE, SWP_NOZORDER, SW_HIDE, SW_SHOWNOACTIVATE, SW_SHOWNORMAL, TPM_NONOTIFY,
+        TPM_RETURNCMD, TPM_RIGHTBUTTON, WH_KEYBOARD_LL, WH_MOUSE_LL, WINDOW_EX_STYLE, WINDOW_STYLE,
+        WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS, WMSZ_BOTTOM, WMSZ_BOTTOMLEFT,
+        WMSZ_BOTTOMRIGHT, WMSZ_LEFT, WMSZ_RIGHT, WMSZ_TOP, WMSZ_TOPLEFT, WMSZ_TOPRIGHT, WM_APP,
+        WM_CHAR, WM_CLOSE, WM_CONTEXTMENU, WM_DESTROY, WM_DPICHANGED, WM_ENTERSIZEMOVE,
+        WM_ERASEBKGND, WM_EXITSIZEMOVE, WM_GETMINMAXINFO, WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDBLCLK,
+        WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDBLCLK, WM_MBUTTONDOWN, WM_MBUTTONUP,
+        WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCHITTEST, WM_NCLBUTTONDBLCLK,
+        WM_NCMOUSEMOVE, WM_NULL, WM_PAINT, WM_QUIT, WM_RBUTTONDBLCLK, WM_RBUTTONDOWN, WM_RBUTTONUP,
+        WM_SETFOCUS, WM_SETFONT, WM_SETICON, WM_SIZE, WM_SIZING, WM_SYSKEYDOWN, WM_SYSKEYUP,
+        WM_TIMER, WM_USER, WM_VSCROLL, WNDCLASSEXW, WNDCLASS_STYLES, WS_CHILD, WS_CLIPCHILDREN,
+        WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_HSCROLL, WS_POPUP, WS_THICKFRAME,
+        WS_VISIBLE, WS_VSCROLL,
     };
 
     const PREVIEW_CLASS: &str = "SpacepeekPreview";
@@ -201,7 +197,8 @@ mod win {
     /// UI Automation must not wait on a hung dialog. Milliseconds.
     const UIA_CONNECTION_TIMEOUT_MS: u32 = 250;
     const UIA_TRANSACTION_TIMEOUT_MS: u32 = 500;
-    /// Address-bar captions longer than this are truncated. A cut path fails closed.
+    /// Address-bar captions that do not fit, including the terminating NUL,
+    /// are rejected. A cut path is not a folder.
     const ADDRESS_TEXT_CAP: usize = 32 * 1024;
     const CLASS_TOOLBAR: &str = "ToolbarWindow32";
     const CLASS_BREADCRUMB_PARENT: &str = "Breadcrumb Parent";
@@ -672,6 +669,7 @@ mod win {
                     remove_tray_icon(msg_hwnd);
                     let _ = DestroyWindow(msg_hwnd);
                     discard_icons();
+                    release_dialog_automation();
                     CoUninitialize();
                     return Err(err);
                 }
@@ -694,6 +692,7 @@ mod win {
             stop_hook_thread(hook);
             remove_foreground_hook();
             remove_selection_hook();
+            release_dialog_automation();
             CoUninitialize();
         }
 
@@ -861,6 +860,10 @@ mod win {
             return CallNextHookEx(HHOOK::default(), code, wparam, lparam);
         }
         let kb = &*(lparam.0 as *const KBDLLHOOKSTRUCT);
+        // Space put back into a file dialog. No state changes, so it cannot loop.
+        if kb.dwExtraInfo == SPACE_REINJECT_EXTRA {
+            return CallNextHookEx(HHOOK::default(), code, wparam, lparam);
+        }
         let vk = kb.vkCode as u16;
         let up = kb.flags.contains(LLKHF_UP);
         let phase = if up { KeyPhase::Up } else { KeyPhase::Down };
@@ -1130,6 +1133,7 @@ mod win {
             desktop_selection,
             preview_is_foreground: preview_is_foreground(),
             origin_is_foreground: origin_is_foreground(),
+            origin_is_dialog: ORIGIN_DIALOG.load(Ordering::Acquire),
             modifiers,
             typeahead_active,
             image_visible: IMAGE_VISIBLE.load(Ordering::Acquire),
@@ -1192,16 +1196,23 @@ mod win {
         SessionPhase::from_code(PHASE.load(Ordering::Acquire))
     }
 
-    fn publish_session(state: &PreviewState, explorer: HWND, desktop_host: HWND) {
+    fn publish_session(
+        state: &PreviewState,
+        explorer: HWND,
+        desktop_host: HWND,
+        origin_dialog: bool,
+    ) {
         let phase = session_phase(state);
-        let (origin, host) = if phase.is_hidden() {
-            (0, 0)
+        let (origin, host, dialog) = if phase.is_hidden() {
+            (0, 0, false)
         } else {
-            (explorer.0 as isize, desktop_host.0 as isize)
+            (explorer.0 as isize, desktop_host.0 as isize, origin_dialog)
         };
-        // Window first, then the phase, so a hook that sees a session also sees it.
+        // Window and origin kind first, then the phase, so a hook that sees a
+        // session also sees which window it belongs to.
         ORIGIN_EXPLORER.store(origin, Ordering::Release);
         ORIGIN_DESKTOP_HOST.store(host, Ordering::Release);
+        ORIGIN_DIALOG.store(dialog, Ordering::Release);
         PHASE.store(phase as u8, Ordering::Release);
     }
 
@@ -1258,7 +1269,10 @@ mod win {
     }
 
     /// Classify the focused control. Explorer is the first branch so a
-    /// `CabinetWClass` foreground still costs two class-name reads.
+    /// `CabinetWClass` foreground still costs two class-name reads. Desktop
+    /// is second. A common file dialog (`#32770`) reads the focus class and
+    /// its parent, not the title. Any other foreground class stops after the
+    /// one class-name read.
     fn shell_surface_now() -> ShellSurface {
         shell_surface_of(unsafe { GetForegroundWindow() })
     }
@@ -1274,20 +1288,29 @@ mod win {
                 class_name_ascii(focus_hwnd(foreground), &mut focus_buf).unwrap_or("");
             return classify_shell_surface(fg_class, focus_class, "", None);
         }
-        if !is_desktop_host_class(fg_class) {
-            return ShellSurface::Other;
+        if is_desktop_host_class(fg_class) {
+            let focus = focus_hwnd(foreground);
+            let mut focus_buf = [0u8; 64];
+            let Some(focus_class) = class_name_ascii(focus, &mut focus_buf) else {
+                return ShellSurface::Other;
+            };
+            let parent = unsafe { GetParent(focus).unwrap_or_default() };
+            let mut parent_buf = [0u8; 64];
+            let parent_class = class_name_ascii(parent, &mut parent_buf).unwrap_or("");
+            let mut title_buf = [0u8; 64];
+            let title = window_title_ascii(focus, &mut title_buf);
+            return classify_shell_surface(fg_class, focus_class, parent_class, title);
         }
-        let focus = focus_hwnd(foreground);
-        let mut focus_buf = [0u8; 64];
-        let Some(focus_class) = class_name_ascii(focus, &mut focus_buf) else {
-            return ShellSurface::Other;
-        };
-        let parent = unsafe { GetParent(focus).unwrap_or_default() };
-        let mut parent_buf = [0u8; 64];
-        let parent_class = class_name_ascii(parent, &mut parent_buf).unwrap_or("");
-        let mut title_buf = [0u8; 64];
-        let title = window_title_ascii(focus, &mut title_buf);
-        classify_shell_surface(fg_class, focus_class, parent_class, title)
+        if fg_class == CLASS_DIALOG {
+            let focus = focus_hwnd(foreground);
+            let mut focus_buf = [0u8; 64];
+            let focus_class = class_name_ascii(focus, &mut focus_buf).unwrap_or("");
+            let parent = unsafe { GetParent(focus).unwrap_or_default() };
+            let mut parent_buf = [0u8; 64];
+            let parent_class = class_name_ascii(parent, &mut parent_buf).unwrap_or("");
+            return classify_shell_surface(fg_class, focus_class, parent_class, None);
+        }
+        ShellSurface::Other
     }
 
     fn publish_preview_hwnd(hwnd: HWND) {
@@ -1933,6 +1956,10 @@ mod win {
         }
         let explorer = unsafe { GetForegroundWindow() };
         let surface = shell_surface_of(explorer);
+        if surface == ShellSurface::Dialog {
+            on_dialog_space(explorer);
+            return;
+        }
         let desktop_host = if surface == ShellSurface::Desktop {
             find_desktop_host()
         } else {
@@ -1941,6 +1968,7 @@ mod win {
         with_app_mut(|app| {
             app.explorer_hwnd = explorer;
             app.desktop_host_hwnd = desktop_host;
+            app.origin_dialog = false;
         });
         let path = nonempty_path(unsafe { selected_path_for(surface, explorer) });
         // The path is read here. Explorer's list has no cross-process count,
@@ -1951,6 +1979,59 @@ mod win {
         // the hook.
         if let Some(path) = path {
             dispatch(Event::SpacePressed(path));
+        }
+    }
+
+    /// File dialog only. Explorer and the desktop stay in [`on_space`].
+    /// A missing path is put back as one Space, tagged so the hook ignores it.
+    fn on_dialog_space(dialog: HWND) {
+        let focus = focus_hwnd(dialog);
+        let path = nonempty_path(unsafe { selected_dialog_path(dialog, focus) });
+        if let Some(path) = path {
+            with_app_mut(|app| {
+                app.explorer_hwnd = dialog;
+                app.desktop_host_hwnd = HWND::default();
+                app.origin_dialog = true;
+            });
+            dispatch(Event::SpacePressed(path));
+            return;
+        }
+        if dialog_list_still_focused(dialog) {
+            reinject_dialog_space();
+        }
+    }
+
+    fn dialog_list_still_focused(dialog: HWND) -> bool {
+        if dialog.0.is_null() {
+            return false;
+        }
+        let foreground = unsafe { GetForegroundWindow() };
+        foreground == dialog && shell_surface_of(foreground) == ShellSurface::Dialog
+    }
+
+    fn reinject_dialog_space() {
+        let inputs = [
+            dialog_space_input(KEYBD_EVENT_FLAGS(0)),
+            dialog_space_input(KEYEVENTF_KEYUP),
+        ];
+        let sent = unsafe { SendInput(&inputs, std::mem::size_of::<INPUT>() as i32) };
+        if sent != 2 {
+            debug_log("Spacepeek: dialog Space was not put back\n");
+        }
+    }
+
+    fn dialog_space_input(flags: KEYBD_EVENT_FLAGS) -> INPUT {
+        INPUT {
+            r#type: INPUT_KEYBOARD,
+            Anonymous: INPUT_0 {
+                ki: KEYBDINPUT {
+                    wVk: VK_SPACE,
+                    wScan: 0,
+                    dwFlags: flags,
+                    time: 0,
+                    dwExtraInfo: SPACE_REINJECT_EXTRA,
+                },
+            },
         }
     }
 
@@ -2124,9 +2205,12 @@ mod win {
             return;
         }
         // A cleared selection is not a new file. Leave the current preview up.
-        let desktop = with_app(|app| !app.desktop_host_hwnd.0.is_null());
+        let (desktop, dialog) =
+            with_app(|app| (!app.desktop_host_hwnd.0.is_null(), app.origin_dialog));
         let path = nonempty_path(unsafe {
-            if desktop {
+            if dialog {
+                selected_dialog_path(explorer, focus_hwnd(explorer))
+            } else if desktop {
                 selected_desktop_path()
             } else {
                 selected_explorer_path(explorer)
@@ -2264,7 +2348,12 @@ mod win {
             let state = std::mem::replace(&mut app.state, PreviewState::Hidden);
             let (next, effects) = step(state, event, &app.cancel);
             app.state = next;
-            publish_session(&app.state, app.explorer_hwnd, app.desktop_host_hwnd);
+            publish_session(
+                &app.state,
+                app.explorer_hwnd,
+                app.desktop_host_hwnd,
+                app.origin_dialog,
+            );
             effects
         });
         sync_watch_timer();
@@ -5819,6 +5908,236 @@ mod win {
         match surface {
             ShellSurface::Desktop => selected_desktop_path(),
             ShellSurface::Explorer | ShellSurface::Other => selected_explorer_path(foreground),
+            ShellSurface::Dialog => selected_dialog_path(foreground, focus_hwnd(foreground)),
+        }
+    }
+
+    /// Folder from the address breadcrumb, name from UI Automation, joined here.
+    /// Any miss (virtual folder, no selection, ambiguous hidden extension,
+    /// access denied) is [`None`]. The caller puts Space back when nothing
+    /// is open yet.
+    unsafe fn selected_dialog_path(dialog: HWND, focus: HWND) -> Option<PathBuf> {
+        let text = dialog_address_text(dialog)?;
+        let folder = folder_from_address_text(&text)?;
+        let name = dialog_selected_name(dialog, focus)?;
+        resolve_dialog_item(&folder, &name)
+    }
+
+    fn dialog_address_text(dialog: HWND) -> Option<String> {
+        if dialog.0.is_null() {
+            return None;
+        }
+        let mut hit = BreadcrumbHit {
+            hwnd: HWND::default(),
+        };
+        unsafe {
+            let _ = EnumChildWindows(
+                dialog,
+                Some(find_breadcrumb),
+                LPARAM(&mut hit as *mut BreadcrumbHit as isize),
+            );
+        }
+        if hit.hwnd.0.is_null() {
+            return None;
+        }
+        window_text(hit.hwnd)
+    }
+
+    struct BreadcrumbHit {
+        hwnd: HWND,
+    }
+
+    unsafe extern "system" fn find_breadcrumb(hwnd: HWND, lparam: LPARAM) -> BOOL {
+        let hit = &mut *(lparam.0 as *mut BreadcrumbHit);
+        if class_eq(hwnd, CLASS_TOOLBAR) {
+            let parent = GetParent(hwnd).unwrap_or_default();
+            if class_eq(parent, CLASS_BREADCRUMB_PARENT) {
+                hit.hwnd = hwnd;
+                return BOOL(0);
+            }
+        }
+        BOOL(1)
+    }
+
+    fn window_text(hwnd: HWND) -> Option<String> {
+        if hwnd.0.is_null() {
+            return None;
+        }
+        let reported = unsafe { GetWindowTextLengthW(hwnd) };
+        if reported <= 0 {
+            return None;
+        }
+        // `GetWindowTextW` also writes a NUL. A caption that does not fit is
+        // rejected so a chopped path cannot be treated as the folder.
+        let needed = (reported as usize).saturating_add(1);
+        if needed > ADDRESS_TEXT_CAP {
+            return None;
+        }
+        let mut buf = vec![0u16; needed];
+        let n = unsafe { GetWindowTextW(hwnd, &mut buf) };
+        if n <= 0 {
+            return None;
+        }
+        let n = (n as usize).min(buf.len());
+        let text = String::from_utf16_lossy(&buf[..n]);
+        if text.is_empty() {
+            None
+        } else {
+            Some(text)
+        }
+    }
+
+    /// Cached on the UI thread. The first common-file-dialog resolution creates
+    /// it. Explorer and the desktop never call this.
+    fn dialog_automation() -> Option<IUIAutomation> {
+        if let Some(existing) = with_app(|app| app.uia.clone()) {
+            return Some(existing);
+        }
+        let created: IUIAutomation =
+            unsafe { CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER).ok()? };
+        if let Ok(newer) = created.cast::<IUIAutomation2>() {
+            unsafe {
+                let _ = newer.SetConnectionTimeout(UIA_CONNECTION_TIMEOUT_MS);
+                let _ = newer.SetTransactionTimeout(UIA_TRANSACTION_TIMEOUT_MS);
+            }
+        }
+        with_app_mut(|app| {
+            if app.uia.is_none() {
+                app.uia = Some(created.clone());
+            }
+            app.uia.clone()
+        })
+    }
+
+    fn release_dialog_automation() {
+        if APP.load(Ordering::Acquire).is_null() {
+            return;
+        }
+        with_app_mut(|app| {
+            app.uia = None;
+        });
+    }
+
+    enum FocusedDialogItem {
+        /// Not a selected list item in this dialog. Try the focus window.
+        Skip,
+        /// The focused list item was accepted. [`None`] is an empty name.
+        Name(Option<String>),
+    }
+
+    unsafe fn dialog_selected_name(dialog: HWND, focus: HWND) -> Option<String> {
+        let uia = dialog_automation()?;
+        let dialog_pid = window_process_id(dialog)?;
+        match focused_dialog_item(&uia, dialog_pid) {
+            FocusedDialogItem::Name(name) => name,
+            FocusedDialogItem::Skip => selection_name_from_focus(&uia, focus),
+        }
+    }
+
+    fn window_process_id(hwnd: HWND) -> Option<u32> {
+        if hwnd.0.is_null() {
+            return None;
+        }
+        let mut pid = 0u32;
+        let thread = unsafe { GetWindowThreadProcessId(hwnd, Some(&mut pid)) };
+        if thread == 0 || pid == 0 {
+            None
+        } else {
+            Some(pid)
+        }
+    }
+
+    unsafe fn focused_dialog_item(uia: &IUIAutomation, dialog_pid: u32) -> FocusedDialogItem {
+        let Ok(element) = uia.GetFocusedElement() else {
+            return FocusedDialogItem::Skip;
+        };
+        if element.as_raw().is_null() {
+            return FocusedDialogItem::Skip;
+        }
+        let Ok(control) = element.CurrentControlType() else {
+            return FocusedDialogItem::Skip;
+        };
+        if control != UIA_ListItemControlTypeId {
+            return FocusedDialogItem::Skip;
+        }
+        if selection_item_selected(&element) != Some(true) {
+            return FocusedDialogItem::Skip;
+        }
+        let Ok(pid) = element.CurrentProcessId() else {
+            return FocusedDialogItem::Skip;
+        };
+        if pid != dialog_pid as i32 {
+            return FocusedDialogItem::Skip;
+        }
+        FocusedDialogItem::Name(element_name(&element))
+    }
+
+    unsafe fn selection_name_from_focus(uia: &IUIAutomation, focus: HWND) -> Option<String> {
+        if focus.0.is_null() {
+            return None;
+        }
+        let root = uia.ElementFromHandle(focus).ok()?;
+        if root.as_raw().is_null() {
+            return None;
+        }
+        let container = selection_container(uia, &root)?;
+        let pattern = container
+            .GetCurrentPatternAs::<IUIAutomationSelectionPattern>(UIA_SelectionPatternId)
+            .ok()?;
+        let items = pattern.GetCurrentSelection().ok()?;
+        let len = items.Length().ok()?;
+        if len <= 0 {
+            return None;
+        }
+        let first = items.GetElement(0).ok()?;
+        if first.as_raw().is_null() {
+            return None;
+        }
+        element_name(&first)
+    }
+
+    unsafe fn selection_container(
+        uia: &IUIAutomation,
+        root: &IUIAutomationElement,
+    ) -> Option<IUIAutomationElement> {
+        if supports_selection(root) {
+            return Some(root.clone());
+        }
+        let value = VARIANT::from(UIA_ListControlTypeId.0);
+        let condition = uia
+            .CreatePropertyCondition(UIA_ControlTypePropertyId, &value)
+            .ok()?;
+        let found = root.FindFirst(TreeScope_Descendants, &condition).ok()?;
+        if found.as_raw().is_null() || !supports_selection(&found) {
+            None
+        } else {
+            Some(found)
+        }
+    }
+
+    unsafe fn supports_selection(element: &IUIAutomationElement) -> bool {
+        element
+            .GetCurrentPatternAs::<IUIAutomationSelectionPattern>(UIA_SelectionPatternId)
+            .is_ok()
+    }
+
+    unsafe fn selection_item_selected(element: &IUIAutomationElement) -> Option<bool> {
+        let pattern = element
+            .GetCurrentPatternAs::<IUIAutomationSelectionItemPattern>(UIA_SelectionItemPatternId)
+            .ok()?;
+        Some(pattern.CurrentIsSelected().ok()?.as_bool())
+    }
+
+    unsafe fn element_name(element: &IUIAutomationElement) -> Option<String> {
+        let name: BSTR = element.CurrentName().ok()?;
+        if name.is_empty() {
+            return None;
+        }
+        let text = String::from_utf16_lossy(name.as_wide());
+        if text.is_empty() {
+            None
+        } else {
+            Some(text)
         }
     }
 
@@ -6320,7 +6639,12 @@ mod win {
         with_app_mut(|app| {
             let _ = app.cancel.generate();
             app.state = PreviewState::Hidden;
-            publish_session(&app.state, app.explorer_hwnd, app.desktop_host_hwnd);
+            publish_session(
+                &app.state,
+                app.explorer_hwnd,
+                app.desktop_host_hwnd,
+                app.origin_dialog,
+            );
         });
         sync_watch_timer();
         hide_preview(false);
