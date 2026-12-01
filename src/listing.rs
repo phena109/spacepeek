@@ -44,7 +44,7 @@
 use std::cell::Cell;
 use std::cmp::Ordering;
 use std::fs::{self, DirEntry, FileType, ReadDir};
-use std::io::{Read, Seek};
+use std::io::{self, Read, Seek, SeekFrom};
 use std::path::Path;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -59,6 +59,8 @@ pub const LIST_SCAN_CAP: usize = 10_000;
 pub const LIST_TIME_BUDGET: Duration = Duration::from_secs(1);
 /// Stored name length. Longer names are cut on a char boundary and marked.
 pub const LIST_NAME_MAX: usize = 512;
+/// Largest slice asked of the zip reader before cancel and the clock are polled again.
+const LIST_READ_CHUNK: usize = 64 * 1024;
 /// Character columns for the name. Not display width.
 pub const LIST_NAME_COLUMNS: usize = 40;
 /// Character columns for the size.
@@ -826,6 +828,52 @@ fn item_from_entry(entry: &DirEntry, name_max: usize) -> WalkItem {
     }
 }
 
+/// Polls cancel and the listing clock around each seek and read.
+///
+/// A chunk cap keeps a long central-directory transfer from running to the
+/// byte cap before Esc, a newer file, or the one-second budget is noticed.
+struct GatedRead<'a, R, C: Clock> {
+    inner: &'a mut R,
+    cancel: &'a CancelToken,
+    gen: Generation,
+    clock: &'a C,
+    budget: Duration,
+}
+
+impl<R, C: Clock> GatedRead<'_, R, C> {
+    fn gate(&self) -> io::Result<()> {
+        if self.cancel.is_cancelled(&self.gen) {
+            return Err(io::Error::new(io::ErrorKind::Interrupted, "cancelled"));
+        }
+        if self.clock.elapsed() >= self.budget {
+            return Err(io::Error::new(io::ErrorKind::TimedOut, "listing timed out"));
+        }
+        Ok(())
+    }
+}
+
+impl<R: Read, C: Clock> Read for GatedRead<'_, R, C> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        self.gate()?;
+        if buf.is_empty() {
+            return Ok(0);
+        }
+        let n = buf.len().min(LIST_READ_CHUNK);
+        let read = self.inner.read(&mut buf[..n])?;
+        self.gate()?;
+        Ok(read)
+    }
+}
+
+impl<R: Seek, C: Clock> Seek for GatedRead<'_, R, C> {
+    fn seek(&mut self, pos: SeekFrom) -> io::Result<u64> {
+        self.gate()?;
+        let pos = self.inner.seek(pos)?;
+        self.gate()?;
+        Ok(pos)
+    }
+}
+
 /// List a zip from an already-open reader. Only the central directory is read.
 pub fn list_zip<R, C>(
     reader: &mut R,
@@ -844,7 +892,14 @@ where
     let limits = limits.clamped();
     let mut kept = Vec::new();
     let mut timed_out = false;
-    let walked = zip_cd::walk_central_directory(reader, &limits.zip, |entry| {
+    let mut gated = GatedRead {
+        inner: reader,
+        cancel,
+        gen,
+        clock,
+        budget: limits.time_budget,
+    };
+    let walked = zip_cd::walk_central_directory(&mut gated, &limits.zip, |entry| {
         if cancel.is_cancelled(&gen) {
             return WalkControl::Cancel;
         }
@@ -862,13 +917,6 @@ where
         Err(ZipFail::Cancelled) => Err(ListError::Cancelled),
         Err(other) => Err(ListError::Zip(other)),
         Ok(end) => {
-            if kept.is_empty() && timed_out {
-                return Err(ListError::Zip(ZipFail::TimedOut));
-            }
-            let (finished, damaged) = match end.end {
-                ZipEnd::Finished { damaged } => (!damaged, damaged),
-                ZipEnd::Stopped { damaged, .. } => (false, damaged),
-            };
             let timed_out = timed_out
                 || matches!(
                     end.end,
@@ -877,6 +925,28 @@ where
                         ..
                     }
                 );
+            // A clean empty archive is "0 items". Anything else with no names
+            // (damaged directory, byte cap, timeout) keeps the icon.
+            let clean = matches!(end.end, ZipEnd::Finished { damaged: false });
+            if kept.is_empty() && (timed_out || !clean) {
+                let fail = if timed_out
+                    || matches!(
+                        end.end,
+                        ZipEnd::Stopped {
+                            reason: zip_cd::StopReason::Bytes,
+                            ..
+                        }
+                    ) {
+                    ZipFail::TimedOut
+                } else {
+                    ZipFail::Invalid
+                };
+                return Err(ListError::Zip(fail));
+            }
+            let (finished, damaged) = match end.end {
+                ZipEnd::Finished { damaged } => (!damaged, damaged),
+                ZipEnd::Stopped { damaged, .. } => (false, damaged),
+            };
             Ok(assemble_listing(
                 kept,
                 finished,
@@ -907,6 +977,7 @@ fn walk_from_zip(entry: ZipEntry, name_max: usize) -> WalkItem {
 mod tests {
     use super::*;
     use std::fs::File;
+    use std::io::{self, Read, Seek, SeekFrom};
     use std::path::PathBuf;
     use std::sync::atomic::Ordering;
 
@@ -1557,5 +1628,146 @@ mod tests {
     #[allow(dead_code)]
     fn _path_buf_used(path: PathBuf) -> PathBuf {
         path
+    }
+
+    fn empty_eocd() -> Vec<u8> {
+        let mut bytes = vec![0u8; 22];
+        bytes[..4].copy_from_slice(&0x0605_4b50u32.to_le_bytes());
+        bytes
+    }
+
+    /// EOCD claims one entry. The four directory bytes are not a header.
+    fn zip_with_bad_central_directory() -> Vec<u8> {
+        let mut bytes = b"XXXX".to_vec();
+        bytes.extend_from_slice(&0x0605_4b50u32.to_le_bytes());
+        bytes.extend_from_slice(&0u16.to_le_bytes());
+        bytes.extend_from_slice(&0u16.to_le_bytes());
+        bytes.extend_from_slice(&1u16.to_le_bytes());
+        bytes.extend_from_slice(&1u16.to_le_bytes());
+        bytes.extend_from_slice(&4u32.to_le_bytes());
+        bytes.extend_from_slice(&0u32.to_le_bytes());
+        bytes.extend_from_slice(&0u16.to_le_bytes());
+        bytes
+    }
+
+    struct PanicRead;
+
+    impl Read for PanicRead {
+        fn read(&mut self, _buf: &mut [u8]) -> io::Result<usize> {
+            panic!("zip bytes were read after the budget expired");
+        }
+    }
+
+    impl Seek for PanicRead {
+        fn seek(&mut self, _pos: SeekFrom) -> io::Result<u64> {
+            panic!("zip was seeked after the budget expired");
+        }
+    }
+
+    struct CancelOnRead {
+        data: Vec<u8>,
+        pos: u64,
+        token: CancelToken,
+    }
+
+    impl Read for CancelOnRead {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            let _ = self.token.generate();
+            let start = usize::try_from(self.pos).unwrap_or(self.data.len());
+            if start >= self.data.len() {
+                return Ok(0);
+            }
+            let n = (self.data.len() - start).min(buf.len());
+            buf[..n].copy_from_slice(&self.data[start..start + n]);
+            self.pos += u64::try_from(n).unwrap_or(0);
+            Ok(n)
+        }
+    }
+
+    impl Seek for CancelOnRead {
+        fn seek(&mut self, pos: SeekFrom) -> io::Result<u64> {
+            let len = u64::try_from(self.data.len()).unwrap_or(u64::MAX);
+            let next = match pos {
+                SeekFrom::Start(n) => n,
+                SeekFrom::End(delta) => apply_delta(len, delta),
+                SeekFrom::Current(delta) => apply_delta(self.pos, delta),
+            };
+            self.pos = next;
+            Ok(next)
+        }
+    }
+
+    fn apply_delta(base: u64, delta: i64) -> u64 {
+        if delta >= 0 {
+            base.saturating_add(u64::try_from(delta).unwrap_or(u64::MAX))
+        } else {
+            base.saturating_sub(delta.unsigned_abs())
+        }
+    }
+
+    #[test]
+    fn empty_zip_lists_zero_items() {
+        let (token, gen) = token_pair();
+        let mut bytes = empty_eocd();
+        let outcome = list_zip(
+            &mut io::Cursor::new(&mut bytes),
+            &token,
+            gen,
+            &zero_clock(),
+            &ListLimits::default(),
+        )
+        .unwrap();
+        assert_eq!(outcome.total, ListTotal::Exact(0));
+        assert!(outcome.shown.is_empty());
+        assert!(!outcome.timed_out);
+    }
+
+    #[test]
+    fn damaged_directory_with_no_names_is_not_a_listing() {
+        let (token, gen) = token_pair();
+        let mut bytes = zip_with_bad_central_directory();
+        let err = list_zip(
+            &mut io::Cursor::new(&mut bytes),
+            &token,
+            gen,
+            &zero_clock(),
+            &ListLimits::default(),
+        )
+        .unwrap_err();
+        assert_eq!(err, ListError::Zip(ZipFail::Invalid));
+    }
+
+    #[test]
+    fn expired_budget_does_not_touch_the_zip() {
+        let (token, gen) = token_pair();
+        let err = list_zip(
+            &mut PanicRead,
+            &token,
+            gen,
+            &ManualClock::new(LIST_TIME_BUDGET),
+            &ListLimits::default(),
+        )
+        .unwrap_err();
+        assert_eq!(err, ListError::Zip(ZipFail::TimedOut));
+    }
+
+    #[test]
+    fn cancel_during_the_central_directory_read_drops_the_list() {
+        let token = CancelToken::new();
+        let gen = token.generate();
+        let mut reader = CancelOnRead {
+            data: empty_eocd(),
+            pos: 0,
+            token: token.clone(),
+        };
+        let err = list_zip(
+            &mut reader,
+            &token,
+            gen,
+            &zero_clock(),
+            &ListLimits::default(),
+        )
+        .unwrap_err();
+        assert_eq!(err, ListError::Cancelled);
     }
 }

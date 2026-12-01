@@ -184,10 +184,7 @@ impl<'a, R: Read + Seek> Reader<'a, R> {
         self.charge(buf.len() as u64)?;
         let mut filled = 0;
         while filled < buf.len() {
-            let n = self
-                .inner
-                .read(&mut buf[filled..])
-                .map_err(|_| ZipFail::Io)?;
+            let n = self.inner.read(&mut buf[filled..]).map_err(io_fail)?;
             if n == 0 {
                 return Err(ZipFail::Truncated);
             }
@@ -219,7 +216,17 @@ impl<'a, R: Read + Seek> Reader<'a, R> {
 }
 
 fn seek_to<R: Seek>(inner: &mut R, from: SeekFrom) -> Result<u64, ZipFail> {
-    inner.seek(from).map_err(|_| ZipFail::Io)
+    inner.seek(from).map_err(io_fail)
+}
+
+/// `Interrupted` and `TimedOut` are how the listing gate asks the walk to stop.
+/// A real file read does not surface those kinds (`std` retries `EINTR`).
+fn io_fail(err: std::io::Error) -> ZipFail {
+    match err.kind() {
+        std::io::ErrorKind::Interrupted => ZipFail::Cancelled,
+        std::io::ErrorKind::TimedOut => ZipFail::TimedOut,
+        _ => ZipFail::Io,
+    }
 }
 
 fn u16_le(buf: &[u8], at: usize) -> Result<u16, ZipFail> {
@@ -1235,6 +1242,25 @@ mod tests {
         let (end, entries) = collect(&zip, ZipLimits::default());
         assert_eq!(entries[0].name, "a.txt");
         assert_eq!(end.unwrap().end, ZipEnd::Finished { damaged: true });
+    }
+
+    #[test]
+    fn random_garbage_and_flipped_bytes_do_not_panic() {
+        let base = sample();
+        for index in 0..base.len() {
+            let mut bytes = base.clone();
+            bytes[index] ^= 0xFF;
+            let _ = walk_with(&bytes, ZipLimits::default(), |_| WalkControl::KeepGoing);
+        }
+        let mut state = 0xA5A5_1234u32;
+        for len in 0..128 {
+            let mut bytes = vec![0u8; len];
+            for byte in &mut bytes {
+                state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                *byte = (state >> 24) as u8;
+            }
+            let _ = walk_with(&bytes, ZipLimits::default(), |_| WalkControl::KeepGoing);
+        }
     }
 
     #[test]
