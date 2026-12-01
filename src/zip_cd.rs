@@ -285,19 +285,80 @@ fn eocd_from(window: &[u8], index: usize, window_start: u64) -> Result<Eocd, Zip
     })
 }
 
+/// Locator and fixed ZIP64 record may sit just in front of a max-length comment.
+const ZIP64_LOOKBACK: u64 = ZIP_EOCD_TAIL + LOC64_FIXED as u64 + EOCD64_FIXED as u64;
+
+enum Zip64Status {
+    Applied,
+    /// The record is outside the bytes already held and the read budget is spent.
+    NeedBudget,
+}
+
+fn zip64_earliest(file_len: u64) -> u64 {
+    file_len.saturating_sub(ZIP64_LOOKBACK)
+}
+
+fn tail_bytes<'a>(tail: &'a [u8], window_start: u64, at: u64, len: usize) -> Option<&'a [u8]> {
+    let rel = usize::try_from(at.checked_sub(window_start)?).ok()?;
+    let end = rel.checked_add(len)?;
+    tail.get(rel..end)
+}
+
+fn overlap(start: u64, end: u64, win_start: u64, win_end: u64) -> u64 {
+    let lo = start.max(win_start);
+    let hi = end.min(win_end);
+    hi.saturating_sub(lo)
+}
+
+/// Copy `N` bytes from the tail when they were already read. Otherwise read
+/// them once, or report [`Zip64Status::NeedBudget`] when the cap is spent.
+fn copy_or_read<R: Read + Seek, const N: usize>(
+    reader: &mut Reader<'_, R>,
+    tail: &[u8],
+    window_start: u64,
+    at: u64,
+) -> Result<Option<[u8; N]>, ZipFail> {
+    if let Some(found) = tail_bytes(tail, window_start, at, N) {
+        let mut buf = [0u8; N];
+        buf.copy_from_slice(found);
+        return Ok(Some(buf));
+    }
+    if (N as u64) > reader.left {
+        return Ok(None);
+    }
+    let end = at.checked_add(N as u64).ok_or(ZipFail::Invalid)?;
+    if end > reader.file_len {
+        return Err(ZipFail::Truncated);
+    }
+    reader.seek_to(at)?;
+    let mut buf = [0u8; N];
+    reader.read_exact(&mut buf)?;
+    Ok(Some(buf))
+}
+
 /// ZIP64 locator sits immediately before the EOCD. The record it points at
-/// replaces only the fields that were sentinels.
-fn apply_zip64<R: Read + Seek>(reader: &mut Reader<'_, R>, eocd: &mut Eocd) -> Result<(), ZipFail> {
+/// must start inside the same end-of-file window. Bytes already in `tail`
+/// are not charged again.
+fn apply_zip64<R: Read + Seek>(
+    reader: &mut Reader<'_, R>,
+    eocd: &mut Eocd,
+    tail: &[u8],
+    window_start: u64,
+) -> Result<Zip64Status, ZipFail> {
     if !eocd.zip64 {
-        return Ok(());
+        return Ok(Zip64Status::Applied);
     }
     let loc_at = eocd
         .offset
         .checked_sub(LOC64_FIXED as u64)
         .ok_or(ZipFail::Invalid)?;
-    reader.seek_to(loc_at)?;
-    let mut loc = [0u8; LOC64_FIXED];
-    reader.read_exact(&mut loc)?;
+    let earliest = zip64_earliest(reader.file_len);
+    if loc_at < earliest {
+        return Err(ZipFail::Invalid);
+    }
+    let Some(loc) = copy_or_read::<_, LOC64_FIXED>(reader, tail, window_start, loc_at)? else {
+        return Ok(Zip64Status::NeedBudget);
+    };
     if u32_le(&loc, 0)? != LOC64_SIG {
         return Err(ZipFail::Invalid);
     }
@@ -307,15 +368,18 @@ fn apply_zip64<R: Read + Seek>(reader: &mut Reader<'_, R>, eocd: &mut Eocd) -> R
     if loc_disk != 0 || disks > 1 {
         return Err(ZipFail::Invalid);
     }
-    if rec_at
+    let rec_fixed_end = rec_at
         .checked_add(EOCD64_FIXED as u64)
-        .is_none_or(|end| end > reader.file_len)
-    {
+        .ok_or(ZipFail::Invalid)?;
+    if rec_at < earliest || rec_fixed_end > loc_at {
+        return Err(ZipFail::Invalid);
+    }
+    if rec_fixed_end > reader.file_len {
         return Err(ZipFail::Truncated);
     }
-    reader.seek_to(rec_at)?;
-    let mut rec = [0u8; EOCD64_FIXED];
-    reader.read_exact(&mut rec)?;
+    let Some(rec) = copy_or_read::<_, EOCD64_FIXED>(reader, tail, window_start, rec_at)? else {
+        return Ok(Zip64Status::NeedBudget);
+    };
     if u32_le(&rec, 0)? != EOCD64_SIG {
         return Err(ZipFail::Invalid);
     }
@@ -325,8 +389,11 @@ fn apply_zip64<R: Read + Seek>(reader: &mut Reader<'_, R>, eocd: &mut Eocd) -> R
         .checked_add(12)
         .and_then(|base| base.checked_add(rec_size))
         .ok_or(ZipFail::Invalid)?;
-    if rec_size < 44 || rec_end > reader.file_len {
+    if rec_size < 44 || rec_end > loc_at {
         return Err(ZipFail::Invalid);
+    }
+    if rec_end > reader.file_len {
+        return Err(ZipFail::Truncated);
     }
     let disk = u32_le(&rec, 16)?;
     let cd_disk = u32_le(&rec, 20)?;
@@ -340,7 +407,7 @@ fn apply_zip64<R: Read + Seek>(reader: &mut Reader<'_, R>, eocd: &mut Eocd) -> R
     eocd.cd_size = u64_le(&rec, 40)?;
     eocd.cd_offset = u64_le(&rec, 48)?;
     eocd.zip64 = false;
-    Ok(())
+    Ok(Zip64Status::Applied)
 }
 
 fn reject_spanned(eocd: &Eocd) -> Result<(), ZipFail> {
