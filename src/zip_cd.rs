@@ -485,7 +485,7 @@ fn parse_entry(cd: &[u8], at: usize, declared_len: u64, name_max: usize, file_le
     let ends_sep = name_bytes.last().is_some_and(|b| *b == b'/' || *b == b'\\');
     let keep = name_len.min(name_max);
     let entry = ZipEntry {
-        name: decode_name(&name_bytes[..keep], flags & (1 << 11) != 0, name_max),
+        name: decode_name(&name_bytes[..keep], flags & (1u16 << 11) != 0, name_max),
         is_dir: entry_is_dir(ends_sep, made_by, attrs),
         uncompressed_size: size,
         modified: civil_from_dos(dos_date, dos_time),
@@ -557,6 +557,385 @@ fn zip64_sizes(extra: &[u8], uncomp: u32, comp: u32, offset: u32, disk: u16) -> 
     }
     let bad = uncomp == u32::MAX || offset == u32::MAX;
     (size, local, bad)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Cursor;
+    use std::time::Duration;
+
+    const DOS_TIME: u16 = (13 << 11) | (45 << 5);
+    const DOS_DATE: u16 = ((2024 - 1980) << 9) | (6 << 5) | 15;
+
+    fn walk_with<F>(bytes: &[u8], limits: ZipLimits, visit: F) -> Result<ZipWalk, ZipFail>
+    where
+        F: FnMut(ZipEntry) -> WalkControl,
+    {
+        let mut cur = Cursor::new(bytes);
+        walk_central_directory(&mut cur, &limits, visit)
+    }
+
+    fn collect(bytes: &[u8], limits: ZipLimits) -> (Result<ZipWalk, ZipFail>, Vec<ZipEntry>) {
+        let mut found = Vec::new();
+        let end = walk_with(bytes, limits, |entry| {
+            found.push(entry);
+            WalkControl::KeepGoing
+        });
+        (end, found)
+    }
+
+    struct Member {
+        name: Vec<u8>,
+        data: Vec<u8>,
+        flags: u16,
+        made_by: u16,
+        attrs: u32,
+    }
+
+    fn file(name: &[u8], data: &[u8]) -> Member {
+        Member {
+            name: name.to_vec(),
+            data: data.to_vec(),
+            flags: 0,
+            made_by: 20,
+            attrs: 0,
+        }
+    }
+
+    fn build(members: &[Member]) -> Vec<u8> {
+        let mut local = Vec::new();
+        let mut cd = Vec::new();
+        for member in members {
+            let offset = u32::try_from(local.len()).unwrap();
+            local.extend_from_slice(&0x0403_4b50u32.to_le_bytes());
+            local.extend_from_slice(&20u16.to_le_bytes());
+            local.extend_from_slice(&member.flags.to_le_bytes());
+            local.extend_from_slice(&0u16.to_le_bytes());
+            local.extend_from_slice(&DOS_TIME.to_le_bytes());
+            local.extend_from_slice(&DOS_DATE.to_le_bytes());
+            local.extend_from_slice(&0u32.to_le_bytes());
+            let size = u32::try_from(member.data.len()).unwrap();
+            local.extend_from_slice(&size.to_le_bytes());
+            local.extend_from_slice(&size.to_le_bytes());
+            local.extend_from_slice(&u16::try_from(member.name.len()).unwrap().to_le_bytes());
+            local.extend_from_slice(&0u16.to_le_bytes());
+            local.extend_from_slice(&member.name);
+            local.extend_from_slice(&member.data);
+
+            cd.extend_from_slice(&CD_SIG.to_le_bytes());
+            cd.extend_from_slice(&member.made_by.to_le_bytes());
+            cd.extend_from_slice(&20u16.to_le_bytes());
+            cd.extend_from_slice(&member.flags.to_le_bytes());
+            cd.extend_from_slice(&0u16.to_le_bytes());
+            cd.extend_from_slice(&DOS_TIME.to_le_bytes());
+            cd.extend_from_slice(&DOS_DATE.to_le_bytes());
+            cd.extend_from_slice(&0u32.to_le_bytes());
+            cd.extend_from_slice(&size.to_le_bytes());
+            cd.extend_from_slice(&size.to_le_bytes());
+            cd.extend_from_slice(&u16::try_from(member.name.len()).unwrap().to_le_bytes());
+            cd.extend_from_slice(&0u16.to_le_bytes());
+            cd.extend_from_slice(&0u16.to_le_bytes());
+            cd.extend_from_slice(&0u16.to_le_bytes());
+            cd.extend_from_slice(&0u16.to_le_bytes());
+            cd.extend_from_slice(&member.attrs.to_le_bytes());
+            cd.extend_from_slice(&offset.to_le_bytes());
+            cd.extend_from_slice(&member.name);
+        }
+        let cd_off = u32::try_from(local.len()).unwrap();
+        let cd_size = u32::try_from(cd.len()).unwrap();
+        let count = u16::try_from(members.len()).unwrap();
+        let mut out = local;
+        out.extend(cd);
+        out.extend_from_slice(&EOCD_SIG.to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out.extend_from_slice(&count.to_le_bytes());
+        out.extend_from_slice(&count.to_le_bytes());
+        out.extend_from_slice(&cd_size.to_le_bytes());
+        out.extend_from_slice(&cd_off.to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out
+    }
+
+    fn sample() -> Vec<u8> {
+        build(&[file(b"a.txt", b"hi"), file(b"sub/", b"")])
+    }
+
+    #[test]
+    fn reads_names_sizes_and_dos_time() {
+        let (end, entries) = collect(&sample(), ZipLimits::default());
+        let end = end.unwrap();
+        assert_eq!(end.end, ZipEnd::Finished { damaged: false });
+        assert_eq!(end.yielded, 2);
+        assert_eq!(entries[0].name, "a.txt");
+        assert!(!entries[0].is_dir);
+        assert_eq!(entries[0].uncompressed_size, Some(2));
+        assert_eq!(
+            entries[0].modified,
+            Some(CivilTime {
+                year: 2024,
+                month: 6,
+                day: 15,
+                hour: 13,
+                minute: 45,
+            })
+        );
+        assert!(entries[1].is_dir);
+        assert_eq!(entries[1].name, "sub/");
+    }
+
+    #[test]
+    fn empty_zip_finishes_clean() {
+        let (end, entries) = collect(&build(&[]), ZipLimits::default());
+        assert_eq!(
+            end.unwrap().end,
+            ZipEnd::Finished { damaged: false }
+        );
+        assert!(entries.is_empty());
+    }
+
+    #[test]
+    fn decodes_utf8_flag_and_cp437() {
+        let mut utf8 = file("héllo.txt".as_bytes(), b"x");
+        utf8.flags = 1 << 11;
+        let cp = file(&[0x82], b"x");
+        let (_, entries) = collect(&build(&[utf8, cp]), ZipLimits::default());
+        assert_eq!(entries[0].name, "héllo.txt");
+        assert_eq!(entries[1].name, "é");
+    }
+
+    #[test]
+    fn name_is_cut_on_a_char_boundary() {
+        let limits = ZipLimits {
+            name_max_bytes: 4,
+            ..ZipLimits::default()
+        };
+        let (_, entries) = collect(&build(&[file(b"abcdefghij", b"x")]), limits);
+        assert_eq!(entries[0].name, "abcd");
+    }
+
+    #[test]
+    fn lossy_utf8_does_not_panic() {
+        let mut flagged = file(&[0xff, 0xfe], b"x");
+        flagged.flags = 1 << 11;
+        let (end, entries) = collect(&build(&[flagged]), ZipLimits::default());
+        assert_eq!(end.unwrap().end, ZipEnd::Finished { damaged: false });
+        assert!(entries[0].name.contains('\u{FFFD}'));
+    }
+
+    #[test]
+    fn callback_cancel_timeout_and_scan() {
+        let bytes = sample();
+        let err = walk_with(&bytes, ZipLimits::default(), |_| WalkControl::Cancel).unwrap_err();
+        assert_eq!(err, ZipFail::Cancelled);
+        let end = walk_with(&bytes, ZipLimits::default(), |_| WalkControl::StopTimeout).unwrap();
+        assert_eq!(
+            end.end,
+            ZipEnd::Stopped {
+                reason: StopReason::Timeout,
+                damaged: false,
+            }
+        );
+        let end = walk_with(&bytes, ZipLimits::default(), |_| WalkControl::StopScan).unwrap();
+        assert_eq!(end.yielded, 1);
+        assert!(matches!(
+            end.end,
+            ZipEnd::Stopped {
+                reason: StopReason::Scan,
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn entry_cap_and_zero_time_budget_stop() {
+        let bytes = sample();
+        let capped = ZipLimits {
+            max_entries: 1,
+            ..ZipLimits::default()
+        };
+        let end = walk_with(&bytes, capped, |_| WalkControl::KeepGoing).unwrap();
+        assert_eq!(end.yielded, 1);
+        assert_eq!(
+            end.end,
+            ZipEnd::Stopped {
+                reason: StopReason::Entries,
+                damaged: false,
+            }
+        );
+        let timed = ZipLimits {
+            time_budget: Some(Duration::ZERO),
+            ..ZipLimits::default()
+        };
+        let end = walk_with(&bytes, timed, |_| WalkControl::KeepGoing).unwrap();
+        assert_eq!(end.yielded, 0);
+        assert!(matches!(
+            end.end,
+            ZipEnd::Stopped {
+                reason: StopReason::Timeout,
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn byte_budget_stops_before_the_directory() {
+        let limits = ZipLimits {
+            max_read_bytes: EOCD_FIXED as u64,
+            ..ZipLimits::default()
+        };
+        let end = walk_with(&sample(), limits, |_| WalkControl::KeepGoing).unwrap();
+        assert_eq!(end.yielded, 0);
+        assert_eq!(
+            end.end,
+            ZipEnd::Stopped {
+                reason: StopReason::Bytes,
+                damaged: false,
+            }
+        );
+    }
+
+    #[test]
+    fn clamped_limits_stay_inside_the_hard_caps() {
+        let raised = ZipLimits {
+            max_entries: u64::MAX,
+            max_read_bytes: u64::MAX,
+            name_max_bytes: 10_000,
+            time_budget: Some(Duration::from_secs(30)),
+        };
+        let caps = raised.clamped();
+        assert_eq!(caps.max_entries, ZIP_MAX_ENTRIES);
+        assert_eq!(caps.max_read_bytes, ZIP_MAX_READ_BYTES);
+        assert_eq!(caps.name_max_bytes, ZIP_NAME_MAX);
+        assert_eq!(caps.time_budget, Some(LIST_TIME_BUDGET));
+        let floor = ZipLimits {
+            max_entries: 0,
+            max_read_bytes: 0,
+            name_max_bytes: 0,
+            time_budget: None,
+        }
+        .clamped();
+        assert_eq!(floor.max_entries, 1);
+        assert_eq!(floor.max_read_bytes, EOCD_FIXED as u64);
+        assert_eq!(floor.name_max_bytes, 1);
+        assert_eq!(floor.time_budget, None);
+    }
+
+    fn patch_counts(zip: &mut [u8], count: u16) {
+        let at = zip.len() - EOCD_FIXED + 8;
+        zip[at..at + 2].copy_from_slice(&count.to_le_bytes());
+        zip[at + 2..at + 4].copy_from_slice(&count.to_le_bytes());
+    }
+
+    #[test]
+    fn sentinel_entry_count_without_zip64_is_rejected() {
+        let mut zip = build(&[file(b"a.txt", b"hi")]);
+        patch_counts(&mut zip, u16::MAX);
+        let err = walk_with(&zip, ZipLimits::default(), |_| WalkControl::KeepGoing).unwrap_err();
+        assert_eq!(err, ZipFail::Invalid);
+    }
+
+    #[test]
+    fn declared_count_past_the_directory_is_damaged() {
+        let mut zip = build(&[file(b"a.txt", b"hi")]);
+        patch_counts(&mut zip, 1_000);
+        let (end, entries) = collect(&zip, ZipLimits::default());
+        let end = end.unwrap();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(end.end, ZipEnd::Finished { damaged: true });
+    }
+
+    fn as_zip64(mut zip: Vec<u8>, entries: u64, cd_size: u64, cd_offset: u64) -> Vec<u8> {
+        zip.truncate(zip.len() - EOCD_FIXED);
+        let rec_at = u64::try_from(zip.len()).unwrap();
+        zip.extend_from_slice(&EOCD64_SIG.to_le_bytes());
+        zip.extend_from_slice(&44u64.to_le_bytes());
+        zip.extend_from_slice(&45u16.to_le_bytes());
+        zip.extend_from_slice(&45u16.to_le_bytes());
+        zip.extend_from_slice(&0u32.to_le_bytes());
+        zip.extend_from_slice(&0u32.to_le_bytes());
+        zip.extend_from_slice(&entries.to_le_bytes());
+        zip.extend_from_slice(&entries.to_le_bytes());
+        zip.extend_from_slice(&cd_size.to_le_bytes());
+        zip.extend_from_slice(&cd_offset.to_le_bytes());
+        zip.extend_from_slice(&LOC64_SIG.to_le_bytes());
+        zip.extend_from_slice(&0u32.to_le_bytes());
+        zip.extend_from_slice(&rec_at.to_le_bytes());
+        zip.extend_from_slice(&1u32.to_le_bytes());
+        zip.extend_from_slice(&EOCD_SIG.to_le_bytes());
+        for _ in 0..4 {
+            zip.extend_from_slice(&u16::MAX.to_le_bytes());
+        }
+        zip.extend_from_slice(&u32::MAX.to_le_bytes());
+        zip.extend_from_slice(&u32::MAX.to_le_bytes());
+        zip.extend_from_slice(&0u16.to_le_bytes());
+        zip
+    }
+
+    fn cd_fields(zip: &[u8]) -> (u64, u64) {
+        let at = zip.len() - EOCD_FIXED;
+        let size = u32::from_le_bytes(zip[at + 12..at + 16].try_into().unwrap());
+        let off = u32::from_le_bytes(zip[at + 16..at + 20].try_into().unwrap());
+        (u64::from(size), u64::from(off))
+    }
+
+    #[test]
+    fn zip64_huge_count_does_not_allocate_or_loop() {
+        let plain = build(&[file(b"a.txt", b"hi")]);
+        let (size, off) = cd_fields(&plain);
+        let zip = as_zip64(plain, u64::MAX, size, off);
+        let (end, entries) = collect(&zip, ZipLimits::default());
+        let end = end.unwrap();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].name, "a.txt");
+        assert_eq!(end.end, ZipEnd::Finished { damaged: true });
+    }
+
+    #[test]
+    fn zip64_cd_past_eof_and_overflowing_size_are_errors() {
+        let plain = build(&[file(b"a.txt", b"hi")]);
+        let (size, _) = cd_fields(&plain);
+        let past = as_zip64(plain.clone(), 1, size, u64::MAX);
+        assert_eq!(
+            walk_with(&past, ZipLimits::default(), |_| WalkControl::KeepGoing).unwrap_err(),
+            ZipFail::Truncated
+        );
+        let huge = as_zip64(plain, 1, u64::MAX, 0);
+        assert!(walk_with(&huge, ZipLimits::default(), |_| WalkControl::KeepGoing).is_err());
+    }
+
+    #[test]
+    fn classic_cd_offset_past_eof_is_truncated() {
+        let mut zip = build(&[file(b"a.txt", b"hi")]);
+        let at = zip.len() - EOCD_FIXED + 16;
+        zip[at..at + 4].copy_from_slice(&0x00FF_0000u32.to_le_bytes());
+        assert_eq!(
+            walk_with(&zip, ZipLimits::default(), |_| WalkControl::KeepGoing).unwrap_err(),
+            ZipFail::Truncated
+        );
+    }
+
+    #[test]
+    fn garbage_and_every_truncation_prefix_fail() {
+        for bytes in [vec![0u8; 64], vec![0xff; 80], b"this is not a zip file, really!!".to_vec()] {
+            assert!(walk_with(&bytes, ZipLimits::default(), |_| WalkControl::KeepGoing).is_err());
+        }
+        let full = sample();
+        for n in 0..full.len() {
+            let result = walk_with(&full[..n], ZipLimits::default(), |_| WalkControl::KeepGoing);
+            assert!(result.is_err(), "prefix {n} parsed");
+        }
+    }
+
+    #[test]
+    fn unix_directory_attribute_without_a_slash() {
+        let mut member = file(b"folder", b"");
+        member.made_by = (3 << 8) | 30;
+        member.attrs = 0o040755 << 16;
+        let (_, entries) = collect(&build(&[member]), ZipLimits::default());
+        assert!(entries[0].is_dir);
+    }
 }
 
 fn stopped(reason: StopReason, damaged: bool, yielded: u64) -> ZipWalk {
