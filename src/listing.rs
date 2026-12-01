@@ -895,7 +895,6 @@ fn walk_from_zip(entry: ZipEntry, name_max: usize) -> WalkItem {
 mod tests {
     use super::*;
     use std::fs::File;
-    use std::io::Write;
     use std::path::PathBuf;
     use std::sync::atomic::Ordering;
 
@@ -989,8 +988,8 @@ mod tests {
 
     #[test]
     fn dos_date_rejects_impossible_days() {
-        let date = |y, m, d| -> u16 { ((y - 1980) << 9) | (m << 5) | d };
-        let time = |h, min| -> u16 { (h << 11) | (min << 5) };
+        let date = |y: u16, m: u16, d: u16| -> u16 { ((y - 1980) << 9) | (m << 5) | d };
+        let time = |h: u16, min: u16| -> u16 { (h << 11) | (min << 5) };
         let ok = civil_from_dos(date(2026, 12, 1), time(15, 4)).unwrap();
         assert_eq!(
             ok,

@@ -14,6 +14,7 @@ pub mod icon;
 pub mod image_preview;
 pub mod image_view;
 pub mod keys;
+pub mod listing;
 pub mod markdown;
 pub mod pdf;
 #[cfg(windows)]
@@ -24,6 +25,7 @@ pub mod shell_icon;
 pub mod state;
 pub mod svg;
 pub mod svg_zoom;
+pub mod zip_cd;
 
 pub use balloon::{
     copy_utf16_z, interpret_dword_flag, should_show_first_run_balloon, BALLOON_BODY,
