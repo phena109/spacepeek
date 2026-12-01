@@ -298,7 +298,7 @@ fn zip64_earliest(file_len: u64) -> u64 {
     file_len.saturating_sub(ZIP64_LOOKBACK)
 }
 
-fn tail_bytes<'a>(tail: &'a [u8], window_start: u64, at: u64, len: usize) -> Option<&'a [u8]> {
+fn tail_bytes(tail: &[u8], window_start: u64, at: u64, len: usize) -> Option<&[u8]> {
     let rel = usize::try_from(at.checked_sub(window_start)?).ok()?;
     let end = rel.checked_add(len)?;
     tail.get(rel..end)
@@ -424,7 +424,12 @@ struct CdView {
     declared_len: u64,
 }
 
-fn load_cd<R: Read + Seek>(reader: &mut Reader<'_, R>, eocd: &Eocd) -> Result<CdView, ZipFail> {
+fn load_cd<R: Read + Seek>(
+    reader: &mut Reader<'_, R>,
+    eocd: &Eocd,
+    tail: &[u8],
+    window_start: u64,
+) -> Result<CdView, ZipFail> {
     if eocd.cd_offset > reader.file_len {
         return Err(ZipFail::Truncated);
     }
@@ -439,16 +444,40 @@ fn load_cd<R: Read + Seek>(reader: &mut Reader<'_, R>, eocd: &Eocd) -> Result<Cd
         return Err(ZipFail::Invalid);
     }
     let want = eocd.cd_size;
-    let take = want.min(reader.left);
-    let take_us = usize::try_from(take).map_err(|_| ZipFail::Invalid)?;
-    reader.seek_to(eocd.cd_offset)?;
-    let mut bytes = vec![0u8; take_us];
-    if take_us > 0 {
+    let tail_len = u64::try_from(tail.len()).map_err(|_| ZipFail::Invalid)?;
+    let window_end = window_start.saturating_add(tail_len);
+    // The tail is a suffix of the file, so this is the part not already read.
+    let already = overlap(eocd.cd_offset, cd_end, window_start, window_end);
+    let fresh = want.saturating_sub(already);
+    let take_fresh = fresh.min(reader.left);
+    if take_fresh < fresh {
+        let n = usize::try_from(take_fresh).map_err(|_| ZipFail::Invalid)?;
+        let mut bytes = vec![0u8; n];
+        if n > 0 {
+            reader.seek_to(eocd.cd_offset)?;
+            reader.read_exact(&mut bytes)?;
+        }
+        return Ok(CdView {
+            bytes,
+            complete: false,
+            declared_len: want,
+        });
+    }
+    let fresh_n = usize::try_from(fresh).map_err(|_| ZipFail::Invalid)?;
+    let mut bytes = vec![0u8; fresh_n];
+    if fresh_n > 0 {
+        reader.seek_to(eocd.cd_offset)?;
         reader.read_exact(&mut bytes)?;
+    }
+    if already > 0 {
+        let overlap_at = eocd.cd_offset.max(window_start);
+        let n = usize::try_from(already).map_err(|_| ZipFail::Invalid)?;
+        let slice = tail_bytes(tail, window_start, overlap_at, n).ok_or(ZipFail::Invalid)?;
+        bytes.extend_from_slice(slice);
     }
     Ok(CdView {
         bytes,
-        complete: take == want,
+        complete: true,
         declared_len: want,
     })
 }
@@ -567,7 +596,7 @@ fn parse_entry(cd: &[u8], at: usize, declared_len: u64, name_max: usize, file_le
     let extra_at = at + CD_FIXED + name_len;
     let extra = &cd[extra_at..extra_at + extra_len];
     let (size, local, extra_bad) = zip64_sizes(extra, uncomp_size, comp_size, local_off, disk);
-    let damaged = extra_bad || local > file_len;
+    let damaged = extra_bad || local >= file_len;
     let ends_sep = name_bytes.last().is_some_and(|b| *b == b'/' || *b == b'\\');
     let keep = name_len.min(name_max);
     let entry = ZipEntry {
@@ -776,9 +805,12 @@ where
     let tail = reader.take_tail(tail_n)?;
     let window_start = reader.file_len - u64::try_from(tail.len()).map_err(|_| ZipFail::Invalid)?;
     let mut eocd = find_eocd(&tail, window_start)?;
-    apply_zip64(&mut reader, &mut eocd)?;
+    match apply_zip64(&mut reader, &mut eocd, &tail, window_start)? {
+        Zip64Status::NeedBudget => return Ok(stopped(StopReason::Bytes, false, 0)),
+        Zip64Status::Applied => {}
+    }
     reject_spanned(&eocd)?;
-    let cd = load_cd(&mut reader, &eocd)?;
+    let cd = load_cd(&mut reader, &eocd, &tail, window_start)?;
     walk_loaded(&cd, &limits, reader.file_len, eocd.entries, &mut visit)
 }
 
@@ -1159,5 +1191,67 @@ mod tests {
         member.attrs = 0o040755 << 16;
         let (_, entries) = collect(&build(&[member]), ZipLimits::default());
         assert!(entries[0].is_dir);
+    }
+
+    #[test]
+    fn budget_that_covers_the_file_once_still_lists_it() {
+        for bytes in [sample(), {
+            let plain = build(&[file(b"a.txt", b"hi")]);
+            let (size, off) = cd_fields(&plain);
+            as_zip64(plain, 1, size, off)
+        }] {
+            let limits = ZipLimits {
+                max_read_bytes: u64::try_from(bytes.len()).unwrap(),
+                ..ZipLimits::default()
+            };
+            let (end, entries) = collect(&bytes, limits);
+            let end = end.unwrap();
+            assert_eq!(end.end, ZipEnd::Finished { damaged: false }, "{end:?}");
+            assert_eq!(
+                entries.len(),
+                if bytes.len() == sample().len() { 2 } else { 1 }
+            );
+        }
+    }
+
+    #[test]
+    fn huge_uncompressed_size_is_stored_not_allocated() {
+        let mut zip = build(&[file(b"a.txt", b"hi")]);
+        let (_, cd_off) = cd_fields(&zip);
+        let at = usize::try_from(cd_off).unwrap() + 24;
+        zip[at..at + 4].copy_from_slice(&0x7FFF_FFFFu32.to_le_bytes());
+        let (end, entries) = collect(&zip, ZipLimits::default());
+        assert_eq!(end.unwrap().end, ZipEnd::Finished { damaged: false });
+        assert_eq!(entries[0].uncompressed_size, Some(0x7FFF_FFFF));
+    }
+
+    #[test]
+    fn local_offset_at_eof_marks_the_archive_damaged() {
+        let mut zip = build(&[file(b"a.txt", b"hi")]);
+        let (_, cd_off) = cd_fields(&zip);
+        let at = usize::try_from(cd_off).unwrap() + 42;
+        let end_off = u32::try_from(zip.len()).unwrap();
+        zip[at..at + 4].copy_from_slice(&end_off.to_le_bytes());
+        let (end, entries) = collect(&zip, ZipLimits::default());
+        assert_eq!(entries[0].name, "a.txt");
+        assert_eq!(end.unwrap().end, ZipEnd::Finished { damaged: true });
+    }
+
+    #[test]
+    fn zip64_record_before_the_eocd_window_is_rejected() {
+        let plain = build(&[file(b"a.txt", b"hi")]);
+        let (size, off) = cd_fields(&plain);
+        let zip = as_zip64(plain, 1, size, off);
+        let pad = usize::try_from(ZIP64_LOOKBACK).unwrap() + 64;
+        let mut padded = vec![0u8; pad];
+        padded[0..4].copy_from_slice(&EOCD64_SIG.to_le_bytes());
+        padded[4..12].copy_from_slice(&44u64.to_le_bytes());
+        padded.extend_from_slice(&zip);
+        let loc_at = padded.len() - EOCD_FIXED - LOC64_FIXED;
+        padded[loc_at + 8..loc_at + 16].copy_from_slice(&0u64.to_le_bytes());
+        assert_eq!(
+            walk_with(&padded, ZipLimits::default(), |_| WalkControl::KeepGoing).unwrap_err(),
+            ZipFail::Invalid
+        );
     }
 }
