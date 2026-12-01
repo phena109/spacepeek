@@ -180,10 +180,9 @@ impl PartialEq for PreviewError {
                 PreviewError::Pdf { error: a, info: ia },
                 PreviewError::Pdf { error: b, info: ib },
             ) => a == b && ia == ib,
-            (
-                PreviewError::Zip { fail: a, info: ia },
-                PreviewError::Zip { fail: b, info: ib },
-            ) => a == b && ia == ib,
+            (PreviewError::Zip { fail: a, info: ia }, PreviewError::Zip { fail: b, info: ib }) => {
+                a == b && ia == ib
+            }
             (PreviewError::Binary { info: a }, PreviewError::Binary { info: b }) => a == b,
             (PreviewError::Empty, PreviewError::Empty)
             | (PreviewError::Cancelled, PreviewError::Cancelled) => true,
@@ -1122,11 +1121,14 @@ fn is_shortcut(path: &Path) -> bool {
 
 /// `read_dir` does not yield `.` or `..`. A listing error on one entry still
 /// counts, because something is there. `None` means the directory itself
-/// could not be opened.
+/// could not be opened. Kept for the folder-message cap tests; the preview
+/// itself lists names through [`load_folder_preview`].
+#[cfg(test)]
 fn directory_count(path: &Path) -> Option<DirectoryCount> {
     directory_count_capped(path, DIRECTORY_COUNT_CAP)
 }
 
+#[cfg(test)]
 fn directory_count_capped(path: &Path, cap: u64) -> Option<DirectoryCount> {
     let entries = std::fs::read_dir(path).ok()?;
     let mut seen = 0u64;
@@ -1707,7 +1709,6 @@ mod tests {
             "deck.pptx",
             "song.mp3",
             "clip.mp4",
-            "data.zip",
             "pack.7z",
             "old.rar",
             "disk.iso",
@@ -2418,12 +2419,10 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let sub_dir = dir.path().join("spacepeek_test_dir");
         std::fs::create_dir_all(&sub_dir).unwrap();
-        assert_eq!(
-            load(&sub_dir, PreviewLimits::default()),
-            Err(PreviewError::Directory {
-                count: Some(DirectoryCount::Exact(0))
-            })
-        );
+        let preview = load(&sub_dir, PreviewLimits::default()).unwrap();
+        assert_eq!(preview.listing_details.as_deref(), Some("0 items · Folder"));
+        assert_eq!(preview.content, "0 items");
+        assert!(preview.image.is_none());
     }
 
     #[test]
@@ -2433,16 +2432,16 @@ mod tests {
         fs::create_dir(&folder).unwrap();
         fs::write(folder.join("a.txt"), b"a").unwrap();
         fs::write(folder.join("b.txt"), b"b").unwrap();
-        let err = load(&folder, PreviewLimits::default()).unwrap_err();
-        assert_eq!(
-            err,
-            PreviewError::Directory {
-                count: Some(DirectoryCount::Exact(2))
-            }
-        );
-        assert_eq!(err.user_message("写真"), "Folder: 写真 · 2 items");
-        assert_eq!(err.header_status(), "2 items");
-        assert_eq!(err.to_string(), "is a directory");
+        let preview = load(&folder, PreviewLimits::default()).unwrap();
+        assert_eq!(preview.listing_details.as_deref(), Some("2 items · Folder"));
+        assert!(preview.content.starts_with("2 items"));
+        assert!(preview.content.contains("a.txt"), "{}", preview.content);
+        assert!(preview.content.contains("b.txt"), "{}", preview.content);
+        assert_eq!(directory_count(&folder), Some(DirectoryCount::Exact(2)));
+        let unread = PreviewError::Directory { count: None };
+        assert_eq!(unread.user_message("写真"), "Folder: 写真");
+        assert_eq!(unread.header_status(), "Folder");
+        assert_eq!(unread.to_string(), "is a directory");
 
         let counted = dir.path().join("counted");
         fs::create_dir(&counted).unwrap();
@@ -3487,5 +3486,181 @@ mod tests {
         assert!(preview.content.contains("<b>world</b>"));
         assert!(preview.markdown_rtf.is_none());
         assert_eq!(preview.line_count, 4);
+    }
+
+    fn stored_zip(members: &[(&str, &[u8])]) -> Vec<u8> {
+        let mut local = Vec::new();
+        let mut cd = Vec::new();
+        for (name, data) in members {
+            let offset = u32::try_from(local.len()).unwrap();
+            let name_b = name.as_bytes();
+            let size = u32::try_from(data.len()).unwrap();
+            local.extend_from_slice(&0x0403_4b50u32.to_le_bytes());
+            local.extend_from_slice(&20u16.to_le_bytes());
+            local.extend_from_slice(&0u16.to_le_bytes());
+            local.extend_from_slice(&0u16.to_le_bytes());
+            local.extend_from_slice(&0u16.to_le_bytes());
+            local.extend_from_slice(&0u16.to_le_bytes());
+            local.extend_from_slice(&0u32.to_le_bytes());
+            local.extend_from_slice(&size.to_le_bytes());
+            local.extend_from_slice(&size.to_le_bytes());
+            local.extend_from_slice(&u16::try_from(name_b.len()).unwrap().to_le_bytes());
+            local.extend_from_slice(&0u16.to_le_bytes());
+            local.extend_from_slice(name_b);
+            local.extend_from_slice(data);
+            cd.extend_from_slice(&0x0201_4b50u32.to_le_bytes());
+            cd.extend_from_slice(&20u16.to_le_bytes());
+            cd.extend_from_slice(&20u16.to_le_bytes());
+            cd.extend_from_slice(&0u16.to_le_bytes());
+            cd.extend_from_slice(&0u16.to_le_bytes());
+            cd.extend_from_slice(&0u16.to_le_bytes());
+            cd.extend_from_slice(&0u16.to_le_bytes());
+            cd.extend_from_slice(&0u32.to_le_bytes());
+            cd.extend_from_slice(&size.to_le_bytes());
+            cd.extend_from_slice(&size.to_le_bytes());
+            cd.extend_from_slice(&u16::try_from(name_b.len()).unwrap().to_le_bytes());
+            cd.extend_from_slice(&0u16.to_le_bytes());
+            cd.extend_from_slice(&0u16.to_le_bytes());
+            cd.extend_from_slice(&0u16.to_le_bytes());
+            cd.extend_from_slice(&0u16.to_le_bytes());
+            cd.extend_from_slice(&0u32.to_le_bytes());
+            cd.extend_from_slice(&offset.to_le_bytes());
+            cd.extend_from_slice(name_b);
+        }
+        let cd_off = u32::try_from(local.len()).unwrap();
+        let cd_size = u32::try_from(cd.len()).unwrap();
+        let count = u16::try_from(members.len()).unwrap();
+        let mut out = local;
+        out.extend(cd);
+        out.extend_from_slice(&0x0605_4b50u32.to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out.extend_from_slice(&count.to_le_bytes());
+        out.extend_from_slice(&count.to_le_bytes());
+        out.extend_from_slice(&cd_size.to_le_bytes());
+        out.extend_from_slice(&cd_off.to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out
+    }
+
+    #[test]
+    fn zip_extension_is_detected_and_other_archives_stay_denied() {
+        assert!(is_zip_path(Path::new("archive.zip")));
+        assert!(is_zip_path(Path::new("archive.ZIP")));
+        assert!(is_zip_path(Path::new(r"C:\temp\photos.Zip")));
+        assert!(is_zip_path(Path::new(".zip")));
+        assert!(!is_zip_path(Path::new("archive.zipx")));
+        assert!(!is_zip_path(Path::new("notes.txt")));
+        assert!(!is_zip_path(Path::new("pack.7z")));
+        assert!(!is_zip_path(Path::new("old.rar")));
+        assert!(!is_zip_path(Path::new("files.tar")));
+        assert!(!is_zip_path(Path::new("files.gz")));
+        assert_eq!(denied_kind(Path::new("archive.zip")), None);
+        assert_eq!(denied_kind(Path::new("archive.ZIP")), None);
+        assert_eq!(denied_kind(Path::new("pack.7z")), Some(DeniedKind::Binary));
+        assert_eq!(denied_kind(Path::new("old.RAR")), Some(DeniedKind::Binary));
+        assert_eq!(
+            denied_kind(Path::new("files.tar")),
+            Some(DeniedKind::Binary)
+        );
+        assert_eq!(denied_kind(Path::new("ball.gz")), Some(DeniedKind::Binary));
+        assert_eq!(denied_kind(Path::new("app.exe")), Some(DeniedKind::Binary));
+    }
+
+    #[test]
+    fn folder_load_lists_folders_first_and_a_zip_uses_the_same_view() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("photos");
+        fs::create_dir(&folder).unwrap();
+        fs::create_dir(folder.join("Sub")).unwrap();
+        fs::write(folder.join("b.txt"), b"hello").unwrap();
+        fs::write(folder.join("A.TXT"), b"x").unwrap();
+        let preview = load(&folder, PreviewLimits::default()).unwrap();
+        assert_eq!(preview.listing_details.as_deref(), Some("3 items · Folder"));
+        let sub_at = preview.content.find("Sub").unwrap();
+        let a_at = preview.content.find("A.TXT").unwrap();
+        let b_at = preview.content.find("b.txt").unwrap();
+        assert!(sub_at < a_at && a_at < b_at, "{}", preview.content);
+        assert!(preview.content.contains('\u{2014}'), "{}", preview.content);
+        let presented = crate::chrome::chrome_for_text(&folder, &preview);
+        assert_eq!(presented.kind(), crate::chrome::WindowKind::Content);
+        assert_eq!(presented.header().details, "3 items · Folder");
+
+        let bytes = stored_zip(&[("b.txt", b"hi"), ("Sub/", b""), ("A.TXT", b"x")]);
+        for name in ["pack.zip", "pack.ZIP"] {
+            let path = write_file(&dir, name, &bytes);
+            let preview = load(&path, PreviewLimits::default()).unwrap();
+            assert_eq!(
+                preview.listing_details.as_deref(),
+                Some("3 items · ZIP"),
+                "{name}"
+            );
+            assert!(preview.content.contains("Sub"), "{name}");
+            assert!(preview.image.is_none(), "{name}");
+            let presented = crate::chrome::chrome_for_text(&path, &preview);
+            assert_eq!(presented.header().details, "3 items · ZIP");
+        }
+
+        let empty = write_file(&dir, "empty.zip", &stored_zip(&[]));
+        let preview = load(&empty, PreviewLimits::default()).unwrap();
+        assert_eq!(preview.listing_details.as_deref(), Some("0 items · ZIP"));
+        assert_eq!(preview.content, "0 items");
+
+        let broken = write_file(&dir, "broken.ZIP", b"not a zip");
+        let err = load(&broken, PreviewLimits::default()).unwrap_err();
+        assert_eq!(err, PreviewError::zip_list(ZipListFail::Damaged));
+        assert!(err.wants_quick_info());
+        assert_eq!(err.header_status(), "Not a ZIP");
+        assert!(err.user_message("broken.ZIP").contains("isn't a valid ZIP"));
+
+        let seven = write_file(&dir, "pack.7z", b"hello");
+        assert_eq!(
+            load(&seven, PreviewLimits::default()),
+            Err(PreviewError::denied(DeniedKind::Binary))
+        );
+
+        let (token, stale) = live_token();
+        let _live = token.generate();
+        assert_eq!(
+            load_text_preview(&folder, PreviewLimits::default(), &token, stale),
+            Err(PreviewError::Cancelled)
+        );
+        assert_eq!(
+            load_text_preview(&empty, PreviewLimits::default(), &token, stale),
+            Err(PreviewError::Cancelled)
+        );
+    }
+
+    #[test]
+    fn folder_load_does_not_descend_into_a_symlink() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("root");
+        fs::create_dir(&root).unwrap();
+        let real = root.join("real");
+        fs::create_dir(&real).unwrap();
+        fs::write(real.join("secret-child.txt"), b"x").unwrap();
+        let link = root.join("link");
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        #[cfg(windows)]
+        {
+            if std::os::windows::fs::symlink_dir(&real, &link).is_err() {
+                return;
+            }
+        }
+        let preview = load(&root, PreviewLimits::default()).unwrap();
+        assert!(preview.content.contains("link"), "{}", preview.content);
+        assert!(
+            !preview.content.contains("secret-child"),
+            "{}",
+            preview.content
+        );
+        let link_at = preview.content.find("link").unwrap();
+        let real_at = preview.content.find("real").unwrap();
+        assert!(
+            real_at < link_at,
+            "real dir sorts as a folder: {}",
+            preview.content
+        );
     }
 }

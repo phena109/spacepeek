@@ -442,6 +442,7 @@ mod tests {
             image: None,
             markdown_rtf: None,
             pdf_pages: 0,
+            listing_details: None,
         }
     }
 

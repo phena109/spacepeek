@@ -2439,6 +2439,9 @@ mod win {
         let spawned = std::thread::Builder::new()
             .name("spacepeek-load".to_string())
             .spawn(move || {
+                // Folder and `.zip` listings run in this worker, under the
+                // same generation and cancel token as text. A newer file or
+                // Esc bumps the token; a stale result is not posted.
                 let result = load_text_preview(&path, limits, &cancel, gen);
                 if cancel.is_cancelled(&gen) {
                     return;
