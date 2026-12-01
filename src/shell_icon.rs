@@ -140,7 +140,8 @@ pub fn should_request_shell_icon(error: Option<&PreviewError>) -> bool {
             PreviewError::Binary { .. }
                 | PreviewError::Denied { .. }
                 | PreviewError::Svg { .. }
-                | PreviewError::Pdf { .. },
+                | PreviewError::Pdf { .. }
+                | PreviewError::Zip { .. },
         )
     )
 }
@@ -538,6 +539,9 @@ mod tests {
         ))));
         assert!(!should_request_shell_icon(Some(&PreviewError::Image(
             crate::image_preview::ImageError::Corrupt
+        ))));
+        assert!(should_request_shell_icon(Some(&PreviewError::zip_list(
+            crate::preview::ZipListFail::Damaged
         ))));
     }
 

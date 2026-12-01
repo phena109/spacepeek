@@ -665,6 +665,7 @@ pub fn preview_from_page(total_bytes: u64, image: DecodedImage, pages: u32) -> P
         image: Some(std::sync::Arc::new(image)),
         markdown_rtf: None,
         pdf_pages: pages,
+        listing_details: None,
     }
 }
 

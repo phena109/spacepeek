@@ -7,9 +7,14 @@ use std::sync::Arc;
 use crate::image_preview::{
     decode_image, sniff_image, DecodedImage, ImageError, ImageFormat, ImageLimits,
 };
+use crate::listing::{
+    format_listing_details, format_listing_text, list_directory, list_zip, listing_header,
+    ElapsedClock, ListError, ListLimits, ListOutcome,
+};
 use crate::markdown::{is_markdown_path, render_markdown, should_render_markdown};
 use crate::pdf::{extensionless_pdf, gate_pdf_file, is_pdf_path, PdfError, PdfGate, PdfLimits};
 use crate::svg::{is_svg_path, render_svg, sniff_svg, SvgError, SvgLimits, SVG_SNIFF_BYTES};
+use crate::zip_cd::ZipFail;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DeniedKind {
@@ -136,6 +141,22 @@ pub enum PreviewError {
         error: PdfError,
         info: QuickInfo,
     },
+    /// A `.zip` that produced no listing. The icon view explains why.
+    Zip {
+        fail: ZipListFail,
+        info: QuickInfo,
+    },
+}
+
+/// Why a zip preview fell back to the icon instead of a name list.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ZipListFail {
+    /// No central directory, or the records do not fit the file.
+    Damaged,
+    /// The time budget expired before any name was kept.
+    TimedOut,
+    /// The archive could not be read.
+    Unreadable,
 }
 
 impl PartialEq for PreviewError {
@@ -159,6 +180,9 @@ impl PartialEq for PreviewError {
                 PreviewError::Pdf { error: a, info: ia },
                 PreviewError::Pdf { error: b, info: ib },
             ) => a == b && ia == ib,
+            (PreviewError::Zip { fail: a, info: ia }, PreviewError::Zip { fail: b, info: ib }) => {
+                a == b && ia == ib
+            }
             (PreviewError::Binary { info: a }, PreviewError::Binary { info: b }) => a == b,
             (PreviewError::Empty, PreviewError::Empty)
             | (PreviewError::Cancelled, PreviewError::Cancelled) => true,
@@ -189,6 +213,17 @@ impl std::fmt::Display for PreviewError {
             PreviewError::Image(err) => write!(f, "{err}"),
             PreviewError::Svg { error, .. } => write!(f, "{error}"),
             PreviewError::Pdf { error, .. } => write!(f, "{error}"),
+            PreviewError::Zip { fail, .. } => write!(f, "{fail}"),
+        }
+    }
+}
+
+impl std::fmt::Display for ZipListFail {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            ZipListFail::Damaged => write!(f, "zip looks damaged"),
+            ZipListFail::TimedOut => write!(f, "listing timed out"),
+            ZipListFail::Unreadable => write!(f, "zip can't be read"),
         }
     }
 }
@@ -220,6 +255,11 @@ impl PreviewError {
             PreviewError::Image(err) => err.user_message(),
             PreviewError::Svg { error, .. } => error.user_message(name),
             PreviewError::Pdf { error, .. } => error.user_message(name),
+            PreviewError::Zip { fail, .. } => match fail {
+                ZipListFail::Damaged => format!("{name} looks damaged or isn't a valid ZIP"),
+                ZipListFail::TimedOut => format!("Listing {name} timed out"),
+                ZipListFail::Unreadable => format!("{name} can't be read"),
+            },
         }
     }
 
@@ -239,6 +279,11 @@ impl PreviewError {
             PreviewError::Image(err) => err.header_status(),
             PreviewError::Svg { error, .. } => error.header_status(),
             PreviewError::Pdf { error, .. } => error.header_status(),
+            PreviewError::Zip { fail, .. } => match fail {
+                ZipListFail::Damaged => "Not a ZIP".to_string(),
+                ZipListFail::TimedOut => "Timed out".to_string(),
+                ZipListFail::Unreadable => "Can't read".to_string(),
+            },
         }
     }
 
@@ -263,7 +308,8 @@ impl PreviewError {
             PreviewError::Binary { info }
             | PreviewError::Denied { info, .. }
             | PreviewError::Svg { info, .. }
-            | PreviewError::Pdf { info, .. } => Some(info),
+            | PreviewError::Pdf { info, .. }
+            | PreviewError::Zip { info, .. } => Some(info),
             _ => None,
         }
     }
@@ -279,7 +325,16 @@ impl PreviewError {
             PreviewError::Denied { kind, .. } => PreviewError::Denied { kind, info },
             PreviewError::Svg { error, .. } => PreviewError::Svg { error, info },
             PreviewError::Pdf { error, .. } => PreviewError::Pdf { error, info },
+            PreviewError::Zip { fail, .. } => PreviewError::Zip { fail, info },
             other => other,
+        }
+    }
+
+    /// Zip fallback before quick info has been filled in.
+    pub fn zip_list(fail: ZipListFail) -> Self {
+        Self::Zip {
+            fail,
+            info: QuickInfo::default(),
         }
     }
 
@@ -443,6 +498,9 @@ pub struct Preview {
     pub markdown_rtf: Option<Arc<str>>,
     /// Page count for a rendered PDF. Zero for every other preview.
     pub pdf_pages: u32,
+    /// Header details for a folder or zip list, such as `12 items · Folder`.
+    /// `None` for text, image, Markdown, and PDF.
+    pub listing_details: Option<String>,
 }
 
 /// Default file-byte budget for the EDIT control.
@@ -511,7 +569,6 @@ const DENIED_EXTENSIONS: &[(&str, DeniedKind)] = &[
     ("scr", DeniedKind::Binary),
     ("ocx", DeniedKind::Binary),
     ("msi", DeniedKind::Binary),
-    ("zip", DeniedKind::Binary),
     ("7z", DeniedKind::Binary),
     ("rar", DeniedKind::Binary),
     ("gz", DeniedKind::Binary),
@@ -546,6 +603,19 @@ const DENIED_EXTENSIONS: &[(&str, DeniedKind)] = &[
 ///
 /// The body is the existing text preview. This word only labels the header.
 pub const HTML_SOURCE_STATUS: &str = "HTML source";
+
+/// True for `.zip` and `.ZIP`. `.zipx` and other archives are not zip.
+///
+/// A file whose whole name is `.zip` counts. [`Path::extension`] does not
+/// see that leading dot.
+pub fn is_zip_path(path: &Path) -> bool {
+    if let Some(ext) = path.extension().and_then(|ext| ext.to_str()) {
+        return ext.eq_ignore_ascii_case("zip");
+    }
+    path.file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| name.eq_ignore_ascii_case(".zip"))
+}
 
 /// True for `.html` and `.htm`, any case.
 ///
@@ -628,17 +698,17 @@ pub fn load_text_preview<P: AsRef<Path>>(
 ) -> Result<Preview, PreviewError> {
     let path = path.as_ref();
     if path.is_dir() {
-        if cancel.is_cancelled(&gen) {
-            return Err(PreviewError::Cancelled);
-        }
-        return Err(PreviewError::Directory {
-            count: directory_count(path),
-        });
+        return load_folder_preview(path, cancel, gen);
     }
     // Shortcuts are refused before the byte sniff. The stored target, when one
     // can be read cheaply, is filled in by the Windows caller.
     if is_shortcut(path) {
         return Err(PreviewError::Shortcut { target: None });
+    }
+    // Named zip files never enter the text, raster, Markdown, or SVG paths.
+    // The central directory is the only bytes read.
+    if is_zip_path(path) {
+        return load_zip_preview(path, cancel, gen);
     }
     if let Some(kind) = denied_kind(path) {
         return Err(PreviewError::denied(kind));
@@ -747,6 +817,7 @@ pub fn load_text_preview<P: AsRef<Path>>(
         image: None,
         markdown_rtf: None,
         pdf_pages: 0,
+        listing_details: None,
     };
 
     // Extension check after the text sniff, so a `.md` PNG still uses the
@@ -827,6 +898,7 @@ fn load_image_preview(
         image: Some(Arc::new(decoded)),
         markdown_rtf: None,
         pdf_pages: 0,
+        listing_details: None,
     })
 }
 
@@ -935,7 +1007,79 @@ fn load_svg_preview(
         image: Some(Arc::new(decoded)),
         markdown_rtf: None,
         pdf_pages: 0,
+        listing_details: None,
     })
+}
+
+/// One directory level, on the loader thread. Symlinks are rows, not walks.
+fn load_folder_preview(
+    path: &Path,
+    cancel: &CancelToken,
+    gen: Generation,
+) -> Result<Preview, PreviewError> {
+    match list_directory(
+        path,
+        cancel,
+        gen,
+        &ElapsedClock::start(),
+        &ListLimits::default(),
+    ) {
+        Ok(outcome) => Ok(preview_from_listing(path, outcome)),
+        Err(ListError::Cancelled) => Err(PreviewError::Cancelled),
+        Err(ListError::Unreadable) | Err(ListError::Zip(_)) => {
+            Err(PreviewError::Directory { count: None })
+        }
+    }
+}
+
+/// Central directory only. A failure with no rows keeps the icon and a reason.
+fn load_zip_preview(
+    path: &Path,
+    cancel: &CancelToken,
+    gen: Generation,
+) -> Result<Preview, PreviewError> {
+    if cancel.is_cancelled(&gen) {
+        return Err(PreviewError::Cancelled);
+    }
+    let mut file = File::open(path).map_err(PreviewError::Io)?;
+    match list_zip(
+        &mut file,
+        cancel,
+        gen,
+        &ElapsedClock::start(),
+        &ListLimits::default(),
+    ) {
+        Ok(outcome) => Ok(preview_from_listing(path, outcome)),
+        Err(ListError::Cancelled) => Err(PreviewError::Cancelled),
+        Err(ListError::Unreadable) => Err(PreviewError::zip_list(ZipListFail::Unreadable)),
+        Err(ListError::Zip(fail)) => Err(zip_list_error(fail)),
+    }
+}
+
+fn zip_list_error(fail: ZipFail) -> PreviewError {
+    match fail {
+        ZipFail::Cancelled => PreviewError::Cancelled,
+        ZipFail::TimedOut => PreviewError::zip_list(ZipListFail::TimedOut),
+        ZipFail::Io => PreviewError::zip_list(ZipListFail::Unreadable),
+        ZipFail::Invalid | ZipFail::Truncated => PreviewError::zip_list(ZipListFail::Damaged),
+    }
+}
+
+fn preview_from_listing(path: &Path, outcome: ListOutcome) -> Preview {
+    let content = format_listing_text(&outcome);
+    let line_count = content.lines().count();
+    let total_bytes = std::fs::metadata(path).map(|meta| meta.len()).unwrap_or(0);
+    Preview {
+        content,
+        truncated: false,
+        line_count,
+        truncation: None,
+        total_bytes,
+        image: None,
+        markdown_rtf: None,
+        pdf_pages: 0,
+        listing_details: Some(format_listing_details(&listing_header(&outcome))),
+    }
 }
 
 fn pdf_named_outcome(
@@ -977,11 +1121,14 @@ fn is_shortcut(path: &Path) -> bool {
 
 /// `read_dir` does not yield `.` or `..`. A listing error on one entry still
 /// counts, because something is there. `None` means the directory itself
-/// could not be opened.
+/// could not be opened. Kept for the folder-message cap tests; the preview
+/// itself lists names through [`load_folder_preview`].
+#[cfg(test)]
 fn directory_count(path: &Path) -> Option<DirectoryCount> {
     directory_count_capped(path, DIRECTORY_COUNT_CAP)
 }
 
+#[cfg(test)]
 fn directory_count_capped(path: &Path, cap: u64) -> Option<DirectoryCount> {
     let entries = std::fs::read_dir(path).ok()?;
     let mut seen = 0u64;
@@ -1562,7 +1709,6 @@ mod tests {
             "deck.pptx",
             "song.mp3",
             "clip.mp4",
-            "data.zip",
             "pack.7z",
             "old.rar",
             "disk.iso",
@@ -2273,12 +2419,10 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let sub_dir = dir.path().join("spacepeek_test_dir");
         std::fs::create_dir_all(&sub_dir).unwrap();
-        assert_eq!(
-            load(&sub_dir, PreviewLimits::default()),
-            Err(PreviewError::Directory {
-                count: Some(DirectoryCount::Exact(0))
-            })
-        );
+        let preview = load(&sub_dir, PreviewLimits::default()).unwrap();
+        assert_eq!(preview.listing_details.as_deref(), Some("0 items · Folder"));
+        assert_eq!(preview.content, "0 items");
+        assert!(preview.image.is_none());
     }
 
     #[test]
@@ -2288,16 +2432,16 @@ mod tests {
         fs::create_dir(&folder).unwrap();
         fs::write(folder.join("a.txt"), b"a").unwrap();
         fs::write(folder.join("b.txt"), b"b").unwrap();
-        let err = load(&folder, PreviewLimits::default()).unwrap_err();
-        assert_eq!(
-            err,
-            PreviewError::Directory {
-                count: Some(DirectoryCount::Exact(2))
-            }
-        );
-        assert_eq!(err.user_message("写真"), "Folder: 写真 · 2 items");
-        assert_eq!(err.header_status(), "2 items");
-        assert_eq!(err.to_string(), "is a directory");
+        let preview = load(&folder, PreviewLimits::default()).unwrap();
+        assert_eq!(preview.listing_details.as_deref(), Some("2 items · Folder"));
+        assert!(preview.content.starts_with("2 items"));
+        assert!(preview.content.contains("a.txt"), "{}", preview.content);
+        assert!(preview.content.contains("b.txt"), "{}", preview.content);
+        assert_eq!(directory_count(&folder), Some(DirectoryCount::Exact(2)));
+        let unread = PreviewError::Directory { count: None };
+        assert_eq!(unread.user_message("写真"), "Folder: 写真");
+        assert_eq!(unread.header_status(), "Folder");
+        assert_eq!(unread.to_string(), "is a directory");
 
         let counted = dir.path().join("counted");
         fs::create_dir(&counted).unwrap();
@@ -3342,5 +3486,181 @@ mod tests {
         assert!(preview.content.contains("<b>world</b>"));
         assert!(preview.markdown_rtf.is_none());
         assert_eq!(preview.line_count, 4);
+    }
+
+    fn stored_zip(members: &[(&str, &[u8])]) -> Vec<u8> {
+        let mut local = Vec::new();
+        let mut cd = Vec::new();
+        for (name, data) in members {
+            let offset = u32::try_from(local.len()).unwrap();
+            let name_b = name.as_bytes();
+            let size = u32::try_from(data.len()).unwrap();
+            local.extend_from_slice(&0x0403_4b50u32.to_le_bytes());
+            local.extend_from_slice(&20u16.to_le_bytes());
+            local.extend_from_slice(&0u16.to_le_bytes());
+            local.extend_from_slice(&0u16.to_le_bytes());
+            local.extend_from_slice(&0u16.to_le_bytes());
+            local.extend_from_slice(&0u16.to_le_bytes());
+            local.extend_from_slice(&0u32.to_le_bytes());
+            local.extend_from_slice(&size.to_le_bytes());
+            local.extend_from_slice(&size.to_le_bytes());
+            local.extend_from_slice(&u16::try_from(name_b.len()).unwrap().to_le_bytes());
+            local.extend_from_slice(&0u16.to_le_bytes());
+            local.extend_from_slice(name_b);
+            local.extend_from_slice(data);
+            cd.extend_from_slice(&0x0201_4b50u32.to_le_bytes());
+            cd.extend_from_slice(&20u16.to_le_bytes());
+            cd.extend_from_slice(&20u16.to_le_bytes());
+            cd.extend_from_slice(&0u16.to_le_bytes());
+            cd.extend_from_slice(&0u16.to_le_bytes());
+            cd.extend_from_slice(&0u16.to_le_bytes());
+            cd.extend_from_slice(&0u16.to_le_bytes());
+            cd.extend_from_slice(&0u32.to_le_bytes());
+            cd.extend_from_slice(&size.to_le_bytes());
+            cd.extend_from_slice(&size.to_le_bytes());
+            cd.extend_from_slice(&u16::try_from(name_b.len()).unwrap().to_le_bytes());
+            cd.extend_from_slice(&0u16.to_le_bytes());
+            cd.extend_from_slice(&0u16.to_le_bytes());
+            cd.extend_from_slice(&0u16.to_le_bytes());
+            cd.extend_from_slice(&0u16.to_le_bytes());
+            cd.extend_from_slice(&0u32.to_le_bytes());
+            cd.extend_from_slice(&offset.to_le_bytes());
+            cd.extend_from_slice(name_b);
+        }
+        let cd_off = u32::try_from(local.len()).unwrap();
+        let cd_size = u32::try_from(cd.len()).unwrap();
+        let count = u16::try_from(members.len()).unwrap();
+        let mut out = local;
+        out.extend(cd);
+        out.extend_from_slice(&0x0605_4b50u32.to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out.extend_from_slice(&count.to_le_bytes());
+        out.extend_from_slice(&count.to_le_bytes());
+        out.extend_from_slice(&cd_size.to_le_bytes());
+        out.extend_from_slice(&cd_off.to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out
+    }
+
+    #[test]
+    fn zip_extension_is_detected_and_other_archives_stay_denied() {
+        assert!(is_zip_path(Path::new("archive.zip")));
+        assert!(is_zip_path(Path::new("archive.ZIP")));
+        assert!(is_zip_path(Path::new(r"C:\temp\photos.Zip")));
+        assert!(is_zip_path(Path::new(".zip")));
+        assert!(!is_zip_path(Path::new("archive.zipx")));
+        assert!(!is_zip_path(Path::new("notes.txt")));
+        assert!(!is_zip_path(Path::new("pack.7z")));
+        assert!(!is_zip_path(Path::new("old.rar")));
+        assert!(!is_zip_path(Path::new("files.tar")));
+        assert!(!is_zip_path(Path::new("files.gz")));
+        assert_eq!(denied_kind(Path::new("archive.zip")), None);
+        assert_eq!(denied_kind(Path::new("archive.ZIP")), None);
+        assert_eq!(denied_kind(Path::new("pack.7z")), Some(DeniedKind::Binary));
+        assert_eq!(denied_kind(Path::new("old.RAR")), Some(DeniedKind::Binary));
+        assert_eq!(
+            denied_kind(Path::new("files.tar")),
+            Some(DeniedKind::Binary)
+        );
+        assert_eq!(denied_kind(Path::new("ball.gz")), Some(DeniedKind::Binary));
+        assert_eq!(denied_kind(Path::new("app.exe")), Some(DeniedKind::Binary));
+    }
+
+    #[test]
+    fn folder_load_lists_folders_first_and_a_zip_uses_the_same_view() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("photos");
+        fs::create_dir(&folder).unwrap();
+        fs::create_dir(folder.join("Sub")).unwrap();
+        fs::write(folder.join("b.txt"), b"hello").unwrap();
+        fs::write(folder.join("A.TXT"), b"x").unwrap();
+        let preview = load(&folder, PreviewLimits::default()).unwrap();
+        assert_eq!(preview.listing_details.as_deref(), Some("3 items · Folder"));
+        let sub_at = preview.content.find("Sub").unwrap();
+        let a_at = preview.content.find("A.TXT").unwrap();
+        let b_at = preview.content.find("b.txt").unwrap();
+        assert!(sub_at < a_at && a_at < b_at, "{}", preview.content);
+        assert!(preview.content.contains('\u{2014}'), "{}", preview.content);
+        let presented = crate::chrome::chrome_for_text(&folder, &preview);
+        assert_eq!(presented.kind(), crate::chrome::WindowKind::Content);
+        assert_eq!(presented.header().details, "3 items · Folder");
+
+        let bytes = stored_zip(&[("b.txt", b"hi"), ("Sub/", b""), ("A.TXT", b"x")]);
+        for name in ["pack.zip", "pack.ZIP"] {
+            let path = write_file(&dir, name, &bytes);
+            let preview = load(&path, PreviewLimits::default()).unwrap();
+            assert_eq!(
+                preview.listing_details.as_deref(),
+                Some("3 items · ZIP"),
+                "{name}"
+            );
+            assert!(preview.content.contains("Sub"), "{name}");
+            assert!(preview.image.is_none(), "{name}");
+            let presented = crate::chrome::chrome_for_text(&path, &preview);
+            assert_eq!(presented.header().details, "3 items · ZIP");
+        }
+
+        let empty = write_file(&dir, "empty.zip", &stored_zip(&[]));
+        let preview = load(&empty, PreviewLimits::default()).unwrap();
+        assert_eq!(preview.listing_details.as_deref(), Some("0 items · ZIP"));
+        assert_eq!(preview.content, "0 items");
+
+        let broken = write_file(&dir, "broken.ZIP", b"not a zip");
+        let err = load(&broken, PreviewLimits::default()).unwrap_err();
+        assert_eq!(err, PreviewError::zip_list(ZipListFail::Damaged));
+        assert!(err.wants_quick_info());
+        assert_eq!(err.header_status(), "Not a ZIP");
+        assert!(err.user_message("broken.ZIP").contains("isn't a valid ZIP"));
+
+        let seven = write_file(&dir, "pack.7z", b"hello");
+        assert_eq!(
+            load(&seven, PreviewLimits::default()),
+            Err(PreviewError::denied(DeniedKind::Binary))
+        );
+
+        let (token, stale) = live_token();
+        let _live = token.generate();
+        assert_eq!(
+            load_text_preview(&folder, PreviewLimits::default(), &token, stale),
+            Err(PreviewError::Cancelled)
+        );
+        assert_eq!(
+            load_text_preview(&empty, PreviewLimits::default(), &token, stale),
+            Err(PreviewError::Cancelled)
+        );
+    }
+
+    #[test]
+    fn folder_load_does_not_descend_into_a_symlink() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("root");
+        fs::create_dir(&root).unwrap();
+        let real = root.join("real");
+        fs::create_dir(&real).unwrap();
+        fs::write(real.join("secret-child.txt"), b"x").unwrap();
+        let link = root.join("link");
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        #[cfg(windows)]
+        {
+            if std::os::windows::fs::symlink_dir(&real, &link).is_err() {
+                return;
+            }
+        }
+        let preview = load(&root, PreviewLimits::default()).unwrap();
+        assert!(preview.content.contains("link"), "{}", preview.content);
+        assert!(
+            !preview.content.contains("secret-child"),
+            "{}",
+            preview.content
+        );
+        let link_at = preview.content.find("link").unwrap();
+        let real_at = preview.content.find("real").unwrap();
+        assert!(
+            real_at < link_at,
+            "real dir sorts as a folder: {}",
+            preview.content
+        );
     }
 }

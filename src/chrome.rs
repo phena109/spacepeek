@@ -150,6 +150,15 @@ pub fn path_label(path: &Path) -> String {
 }
 
 pub fn chrome_for_text(path: &Path, preview: &Preview) -> Presented {
+    if let Some(details) = preview.listing_details.as_ref() {
+        return Presented::Text {
+            header: HeaderText {
+                name: path_label(path),
+                details: details.clone(),
+            },
+            body: preview_text(preview),
+        };
+    }
     if let Some(image) = preview.image.as_ref() {
         let details = if image.format == ImageFormat::Pdf {
             format_pdf_header(
@@ -552,6 +561,7 @@ mod tests {
             image: None,
             markdown_rtf: None,
             pdf_pages: 0,
+            listing_details: None,
         }
     }
 
@@ -647,6 +657,7 @@ mod tests {
             image: Some(Arc::clone(&image)),
             markdown_rtf: None,
             pdf_pages: 0,
+            listing_details: None,
         };
         let presented = chrome_for_text(Path::new("photo.jpg"), &preview);
         assert_eq!(presented.kind(), WindowKind::Image);
@@ -676,6 +687,7 @@ mod tests {
             image: Some(Arc::clone(&svg)),
             markdown_rtf: None,
             pdf_pages: 0,
+            listing_details: None,
         };
         let svg_presented = chrome_for_text(Path::new("icon.SVG"), &svg_preview);
         assert_eq!(svg_presented.kind(), WindowKind::Image);
@@ -710,6 +722,7 @@ mod tests {
             image: None,
             markdown_rtf: Some(Arc::clone(&rtf)),
             pdf_pages: 0,
+            listing_details: None,
         };
         let presented = chrome_for_text(Path::new("README.MD"), &md_preview);
         assert_eq!(presented.kind(), WindowKind::Markdown);
@@ -795,6 +808,7 @@ mod tests {
             image: Some(image),
             markdown_rtf: None,
             pdf_pages: 0,
+            listing_details: None,
         };
         let presented = chrome_for_text(Path::new("pic.html"), &shown);
         assert_eq!(presented.kind(), WindowKind::Image);
@@ -919,6 +933,7 @@ mod tests {
             image: Some(Arc::clone(&image)),
             markdown_rtf: None,
             pdf_pages: 12,
+            listing_details: None,
         };
         let presented = chrome_for_text(Path::new("book.pdf"), &preview);
         assert_eq!(presented.kind(), WindowKind::Image);
