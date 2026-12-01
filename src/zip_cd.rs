@@ -62,7 +62,9 @@ impl ZipLimits {
         };
         Self {
             max_entries: self.max_entries.clamp(1, ZIP_MAX_ENTRIES),
-            max_read_bytes: self.max_read_bytes.clamp(EOCD_FIXED as u64, ZIP_MAX_READ_BYTES),
+            max_read_bytes: self
+                .max_read_bytes
+                .clamp(EOCD_FIXED as u64, ZIP_MAX_READ_BYTES),
             name_max_bytes: self.name_max_bytes.clamp(1, ZIP_NAME_MAX),
             time_budget,
         }
@@ -182,7 +184,10 @@ impl<'a, R: Read + Seek> Reader<'a, R> {
         self.charge(buf.len() as u64)?;
         let mut filled = 0;
         while filled < buf.len() {
-            let n = self.inner.read(&mut buf[filled..]).map_err(|_| ZipFail::Io)?;
+            let n = self
+                .inner
+                .read(&mut buf[filled..])
+                .map_err(|_| ZipFail::Io)?;
             if n == 0 {
                 return Err(ZipFail::Truncated);
             }
@@ -286,7 +291,10 @@ fn apply_zip64<R: Read + Seek>(reader: &mut Reader<'_, R>, eocd: &mut Eocd) -> R
     if !eocd.zip64 {
         return Ok(());
     }
-    let loc_at = eocd.offset.checked_sub(LOC64_FIXED as u64).ok_or(ZipFail::Invalid)?;
+    let loc_at = eocd
+        .offset
+        .checked_sub(LOC64_FIXED as u64)
+        .ok_or(ZipFail::Invalid)?;
     reader.seek_to(loc_at)?;
     let mut loc = [0u8; LOC64_FIXED];
     reader.read_exact(&mut loc)?;
@@ -299,7 +307,10 @@ fn apply_zip64<R: Read + Seek>(reader: &mut Reader<'_, R>, eocd: &mut Eocd) -> R
     if loc_disk != 0 || disks > 1 {
         return Err(ZipFail::Invalid);
     }
-    if rec_at.checked_add(EOCD64_FIXED as u64).is_none_or(|end| end > reader.file_len) {
+    if rec_at
+        .checked_add(EOCD64_FIXED as u64)
+        .is_none_or(|end| end > reader.file_len)
+    {
         return Err(ZipFail::Truncated);
     }
     reader.seek_to(rec_at)?;
@@ -344,15 +355,17 @@ struct CdView {
     /// `false` when the byte cap cut the directory short of `declared_len`.
     complete: bool,
     declared_len: u64,
-    file_offset: u64,
 }
 
 fn load_cd<R: Read + Seek>(reader: &mut Reader<'_, R>, eocd: &Eocd) -> Result<CdView, ZipFail> {
+    if eocd.cd_offset > reader.file_len {
+        return Err(ZipFail::Truncated);
+    }
     let cd_end = eocd
         .cd_offset
         .checked_add(eocd.cd_size)
         .ok_or(ZipFail::Invalid)?;
-    if eocd.cd_offset > reader.file_len || cd_end > reader.file_len {
+    if cd_end > reader.file_len {
         return Err(ZipFail::Truncated);
     }
     if cd_end > eocd.offset {
@@ -370,7 +383,6 @@ fn load_cd<R: Read + Seek>(reader: &mut Reader<'_, R>, eocd: &Eocd) -> Result<Cd
         bytes,
         complete: take == want,
         declared_len: want,
-        file_offset: eocd.cd_offset,
     })
 }
 
@@ -435,7 +447,11 @@ fn entry_is_dir(name_ends_sep: bool, made_by: u16, attrs: u32) -> bool {
 }
 
 enum Parsed {
-    Entry { next: usize, entry: ZipEntry, damaged: bool },
+    Entry {
+        next: usize,
+        entry: ZipEntry,
+        damaged: bool,
+    },
     /// Header does not fit in the loaded bytes but might fit in the full CD.
     NeedMore,
     /// Signature or lengths are not a central-directory header.
@@ -465,7 +481,10 @@ fn parse_entry(cd: &[u8], at: usize, declared_len: u64, name_max: usize, file_le
     let disk = u16_le(head, 34).unwrap_or(0);
     let attrs = u32_le(head, 38).unwrap_or(0);
     let local_off = u32_le(head, 42).unwrap_or(0);
-    let Some(tail) = name_len.checked_add(extra_len).and_then(|n| n.checked_add(comment_len)) else {
+    let Some(tail) = name_len
+        .checked_add(extra_len)
+        .and_then(|n| n.checked_add(comment_len))
+    else {
         return Parsed::Malformed;
     };
     let Some(next) = at.checked_add(CD_FIXED).and_then(|n| n.checked_add(tail)) else {
@@ -490,12 +509,22 @@ fn parse_entry(cd: &[u8], at: usize, declared_len: u64, name_max: usize, file_le
         uncompressed_size: size,
         modified: civil_from_dos(dos_date, dos_time),
     };
-    Parsed::Entry { next, entry, damaged }
+    Parsed::Entry {
+        next,
+        entry,
+        damaged,
+    }
 }
 
 /// Uncompressed size and local-header offset, applying a ZIP64 extra field
 /// only for the words that are the 0xFFFF/0xFFFFFFFF sentinel.
-fn zip64_sizes(extra: &[u8], uncomp: u32, comp: u32, offset: u32, disk: u16) -> (Option<u64>, u64, bool) {
+fn zip64_sizes(
+    extra: &[u8],
+    uncomp: u32,
+    comp: u32,
+    offset: u32,
+    disk: u16,
+) -> (Option<u64>, u64, bool) {
     let mut size = if uncomp == u32::MAX {
         None
     } else {
@@ -550,13 +579,140 @@ fn zip64_sizes(extra: &[u8], uncomp: u32, comp: u32, offset: u32, disk: u16) -> 
             if disk == u16::MAX && take(&mut p, 4).is_none() {
                 return (size, local, true);
             }
-            let bad = (uncomp == u32::MAX && size.is_none()) || (offset == u32::MAX && local == u64::MAX);
+            let bad =
+                (uncomp == u32::MAX && size.is_none()) || (offset == u32::MAX && local == u64::MAX);
             return (size, local, bad);
         }
         i = end;
     }
     let bad = uncomp == u32::MAX || offset == u32::MAX;
     (size, local, bad)
+}
+
+fn stopped(reason: StopReason, damaged: bool, yielded: u64) -> ZipWalk {
+    ZipWalk {
+        end: ZipEnd::Stopped { reason, damaged },
+        yielded,
+    }
+}
+
+fn finished(damaged: bool, yielded: u64) -> ZipWalk {
+    ZipWalk {
+        end: ZipEnd::Finished { damaged },
+        yielded,
+    }
+}
+
+fn walk_loaded<F>(
+    cd: &CdView,
+    limits: &ZipLimits,
+    file_len: u64,
+    declared: u64,
+    visit: &mut F,
+) -> Result<ZipWalk, ZipFail>
+where
+    F: FnMut(ZipEntry) -> WalkControl,
+{
+    let started = Instant::now();
+    let mut at = 0usize;
+    let mut index = 0u64;
+    let mut yielded = 0u64;
+    let mut damaged = false;
+    loop {
+        if index >= declared {
+            let consumed = u64::try_from(at).ok();
+            if consumed != Some(cd.declared_len) {
+                if !cd.complete {
+                    return Ok(stopped(StopReason::Bytes, damaged, yielded));
+                }
+                damaged = true;
+            }
+            return Ok(finished(damaged, yielded));
+        }
+        if at >= cd.bytes.len() {
+            return Ok(if cd.complete {
+                finished(true, yielded)
+            } else {
+                stopped(StopReason::Bytes, damaged, yielded)
+            });
+        }
+        if index >= limits.max_entries {
+            return Ok(stopped(StopReason::Entries, damaged, yielded));
+        }
+        if limits
+            .time_budget
+            .is_some_and(|budget| started.elapsed() >= budget)
+        {
+            return Ok(stopped(StopReason::Timeout, damaged, yielded));
+        }
+        match parse_entry(
+            &cd.bytes,
+            at,
+            cd.declared_len,
+            limits.name_max_bytes,
+            file_len,
+        ) {
+            Parsed::Malformed => return Ok(finished(true, yielded)),
+            Parsed::NeedMore => {
+                return Ok(if cd.complete {
+                    finished(true, yielded)
+                } else {
+                    stopped(StopReason::Bytes, true, yielded)
+                });
+            }
+            Parsed::Entry {
+                next,
+                entry,
+                damaged: bad,
+            } => {
+                damaged |= bad;
+                at = next;
+                index += 1;
+                yielded += 1;
+                match visit(entry) {
+                    WalkControl::KeepGoing => {}
+                    WalkControl::Cancel => return Err(ZipFail::Cancelled),
+                    WalkControl::StopTimeout => {
+                        return Ok(stopped(StopReason::Timeout, damaged, yielded));
+                    }
+                    WalkControl::StopScan => {
+                        return Ok(stopped(StopReason::Scan, damaged, yielded))
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Walk the central directory of an untrusted zip.
+///
+/// `visit` is called once per entry, in archive order, before the next
+/// header is read. Returning [`WalkControl::Cancel`] fails the walk.
+/// [`WalkControl::StopTimeout`] and [`WalkControl::StopScan`] end it with
+/// [`ZipEnd::Stopped`]. A [`ZipLimits::time_budget`] is checked at the start
+/// of each entry as well.
+pub fn walk_central_directory<R, F>(
+    reader: &mut R,
+    limits: &ZipLimits,
+    mut visit: F,
+) -> Result<ZipWalk, ZipFail>
+where
+    R: Read + Seek,
+    F: FnMut(ZipEntry) -> WalkControl,
+{
+    let limits = limits.clamped();
+    let mut reader = Reader::open(reader, limits.max_read_bytes)?;
+    if reader.file_len < EOCD_FIXED as u64 {
+        return Err(ZipFail::Truncated);
+    }
+    let tail_n = ZIP_EOCD_TAIL.min(reader.file_len).min(reader.left);
+    let tail = reader.take_tail(tail_n)?;
+    let window_start = reader.file_len - u64::try_from(tail.len()).map_err(|_| ZipFail::Invalid)?;
+    let mut eocd = find_eocd(&tail, window_start)?;
+    apply_zip64(&mut reader, &mut eocd)?;
+    reject_spanned(&eocd)?;
+    let cd = load_cd(&mut reader, &eocd)?;
+    walk_loaded(&cd, &limits, reader.file_len, eocd.entries, &mut visit)
 }
 
 #[cfg(test)]
@@ -688,10 +844,7 @@ mod tests {
     #[test]
     fn empty_zip_finishes_clean() {
         let (end, entries) = collect(&build(&[]), ZipLimits::default());
-        assert_eq!(
-            end.unwrap().end,
-            ZipEnd::Finished { damaged: false }
-        );
+        assert_eq!(end.unwrap().end, ZipEnd::Finished { damaged: false });
         assert!(entries.is_empty());
     }
 
@@ -918,7 +1071,11 @@ mod tests {
 
     #[test]
     fn garbage_and_every_truncation_prefix_fail() {
-        for bytes in [vec![0u8; 64], vec![0xff; 80], b"this is not a zip file, really!!".to_vec()] {
+        for bytes in [
+            vec![0u8; 64],
+            vec![0xff; 80],
+            b"this is not a zip file, really!!".to_vec(),
+        ] {
             assert!(walk_with(&bytes, ZipLimits::default(), |_| WalkControl::KeepGoing).is_err());
         }
         let full = sample();
@@ -936,115 +1093,4 @@ mod tests {
         let (_, entries) = collect(&build(&[member]), ZipLimits::default());
         assert!(entries[0].is_dir);
     }
-}
-
-fn stopped(reason: StopReason, damaged: bool, yielded: u64) -> ZipWalk {
-    ZipWalk {
-        end: ZipEnd::Stopped { reason, damaged },
-        yielded,
-    }
-}
-
-fn finished(damaged: bool, yielded: u64) -> ZipWalk {
-    ZipWalk {
-        end: ZipEnd::Finished { damaged },
-        yielded,
-    }
-}
-
-fn walk_loaded<F>(
-    cd: &CdView,
-    limits: &ZipLimits,
-    file_len: u64,
-    declared: u64,
-    visit: &mut F,
-) -> Result<ZipWalk, ZipFail>
-where
-    F: FnMut(ZipEntry) -> WalkControl,
-{
-    let started = Instant::now();
-    let mut at = 0usize;
-    let mut index = 0u64;
-    let mut yielded = 0u64;
-    let mut damaged = false;
-    loop {
-        if index >= declared {
-            let consumed = u64::try_from(at).ok();
-            if consumed != Some(cd.declared_len) {
-                if !cd.complete {
-                    return Ok(stopped(StopReason::Bytes, damaged, yielded));
-                }
-                damaged = true;
-            }
-            return Ok(finished(damaged, yielded));
-        }
-        if at >= cd.bytes.len() {
-            return Ok(if cd.complete {
-                finished(true, yielded)
-            } else {
-                stopped(StopReason::Bytes, damaged, yielded)
-            });
-        }
-        if index >= limits.max_entries {
-            return Ok(stopped(StopReason::Entries, damaged, yielded));
-        }
-        if limits.time_budget.is_some_and(|budget| started.elapsed() >= budget) {
-            return Ok(stopped(StopReason::Timeout, damaged, yielded));
-        }
-        match parse_entry(&cd.bytes, at, cd.declared_len, limits.name_max_bytes, file_len) {
-            Parsed::Malformed => return Ok(finished(true, yielded)),
-            Parsed::NeedMore => {
-                return Ok(if cd.complete {
-                    finished(true, yielded)
-                } else {
-                    stopped(StopReason::Bytes, true, yielded)
-                });
-            }
-            Parsed::Entry { next, entry, damaged: bad } => {
-                damaged |= bad;
-                at = next;
-                index += 1;
-                yielded += 1;
-                match visit(entry) {
-                    WalkControl::KeepGoing => {}
-                    WalkControl::Cancel => return Err(ZipFail::Cancelled),
-                    WalkControl::StopTimeout => {
-                        return Ok(stopped(StopReason::Timeout, damaged, yielded));
-                    }
-                    WalkControl::StopScan => return Ok(stopped(StopReason::Scan, damaged, yielded)),
-                }
-            }
-        }
-    }
-}
-
-/// Walk the central directory of an untrusted zip.
-///
-/// `visit` is called once per entry, in archive order, before the next
-/// header is read. Returning [`WalkControl::Cancel`] fails the walk.
-/// [`WalkControl::StopTimeout`] and [`WalkControl::StopScan`] end it with
-/// [`ZipEnd::Stopped`]. A [`ZipLimits::time_budget`] is checked at the start
-/// of each entry as well.
-pub fn walk_central_directory<R, F>(
-    reader: &mut R,
-    limits: &ZipLimits,
-    mut visit: F,
-) -> Result<ZipWalk, ZipFail>
-where
-    R: Read + Seek,
-    F: FnMut(ZipEntry) -> WalkControl,
-{
-    let limits = limits.clamped();
-    let mut reader = Reader::open(reader, limits.max_read_bytes)?;
-    if reader.file_len < EOCD_FIXED as u64 {
-        return Err(ZipFail::Truncated);
-    }
-    let tail_n = ZIP_EOCD_TAIL.min(reader.file_len).min(reader.left);
-    let tail = reader.take_tail(tail_n)?;
-    let window_start = reader.file_len - u64::try_from(tail.len()).map_err(|_| ZipFail::Invalid)?;
-    let mut eocd = find_eocd(&tail, window_start)?;
-    apply_zip64(&mut reader, &mut eocd)?;
-    reject_spanned(&eocd)?;
-    let cd = load_cd(&mut reader, &eocd)?;
-    walk_loaded(&cd, &limits, reader.file_len, eocd.entries, &mut visit)
 }

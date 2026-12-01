@@ -165,12 +165,12 @@ fn civil_from_days(days: i64) -> Option<(i32, u8, u8)> {
 pub fn system_time_to_civil(st: SystemTime) -> Option<CivilTime> {
     #[cfg(windows)]
     {
-        return civil_local_windows(st);
+        civil_local_windows(st)
     }
     #[cfg(all(unix, not(windows)))]
     {
         let secs = unix_secs(st)?;
-        return civil_local_unix(secs);
+        civil_local_unix(secs)
     }
     #[cfg(not(any(unix, windows)))]
     {
@@ -178,6 +178,7 @@ pub fn system_time_to_civil(st: SystemTime) -> Option<CivilTime> {
     }
 }
 
+#[cfg(not(windows))]
 fn unix_secs(st: SystemTime) -> Option<i64> {
     i64::try_from(st.duration_since(UNIX_EPOCH).ok()?.as_secs()).ok()
 }
@@ -868,7 +869,14 @@ where
                 ZipEnd::Finished { damaged } => (!damaged, damaged),
                 ZipEnd::Stopped { damaged, .. } => (false, damaged),
             };
-            let timed_out = timed_out || matches!(end.end, ZipEnd::Stopped { reason: zip_cd::StopReason::Timeout, .. });
+            let timed_out = timed_out
+                || matches!(
+                    end.end,
+                    ZipEnd::Stopped {
+                        reason: zip_cd::StopReason::Timeout,
+                        ..
+                    }
+                );
             Ok(assemble_listing(
                 kept,
                 finished,
@@ -886,7 +894,11 @@ fn walk_from_zip(entry: ZipEntry, name_max: usize) -> WalkItem {
     WalkItem {
         name: sanitize_entry_name(&entry.name, name_max),
         is_dir,
-        size: if is_dir { None } else { entry.uncompressed_size },
+        size: if is_dir {
+            None
+        } else {
+            entry.uncompressed_size
+        },
         modified: entry.modified,
     }
 }
@@ -982,7 +994,10 @@ mod tests {
                 minute: 0,
             })
         );
-        assert_eq!(format_civil(civil_from_unix(0).unwrap()), "1970-01-01 00:00");
+        assert_eq!(
+            format_civil(civil_from_unix(0).unwrap()),
+            "1970-01-01 00:00"
+        );
         assert!(civil_from_unix(-1).is_none());
     }
 
@@ -1143,7 +1158,10 @@ mod tests {
         };
         let long_line = format_entry_line(&long);
         assert_eq!(long_line.chars().count(), chars.len());
-        assert_eq!(long_line.chars().nth(LIST_NAME_COLUMNS - 1), Some('\u{2026}'));
+        assert_eq!(
+            long_line.chars().nth(LIST_NAME_COLUMNS - 1),
+            Some('\u{2026}')
+        );
         assert!(long_line.contains("0 B"));
     }
 
@@ -1184,11 +1202,21 @@ mod tests {
             false,
         );
         assert_eq!(format_list_count(one.total), "1 item");
-        assert_eq!(format_listing_details(&listing_header(&one)), "1 item · ZIP");
+        assert_eq!(
+            format_listing_details(&listing_header(&one)),
+            "1 item · ZIP"
+        );
         assert!(!format_listing_text(&one).contains("more"));
 
         let thousand: Vec<_> = (0..1_000).map(|i| file_item(&format!("n{i:04}"))).collect();
-        let exact = assemble_listing(thousand, true, false, LIST_SHOW_CAP, ListKind::Folder, false);
+        let exact = assemble_listing(
+            thousand,
+            true,
+            false,
+            LIST_SHOW_CAP,
+            ListKind::Folder,
+            false,
+        );
         assert_eq!(exact.shown.len(), 1_000);
         assert_eq!(exact.more, More::None);
         assert_eq!(format_list_count(exact.total), "1,000 items");
@@ -1197,19 +1225,14 @@ mod tests {
     #[test]
     fn scan_cap_and_timeout_use_capped_or_unknown_more() {
         let (token, gen) = token_pair();
-        let mut limits = ListLimits::default();
-        limits.show_cap = 2;
-        limits.scan_cap = 4;
+        let limits = ListLimits {
+            show_cap: 2,
+            scan_cap: 4,
+            ..ListLimits::default()
+        };
         let items: Vec<_> = (0..10).map(|i| file_item(&format!("n{i}"))).collect();
-        let capped = list_items(
-            items,
-            &token,
-            gen,
-            &zero_clock(),
-            &limits,
-            ListKind::Folder,
-        )
-        .unwrap();
+        let capped =
+            list_items(items, &token, gen, &zero_clock(), &limits, ListKind::Folder).unwrap();
         assert_eq!(capped.shown.len(), 2);
         assert_eq!(capped.total, ListTotal::AtLeast(4));
         assert_eq!(capped.more, More::AtLeast(2));
@@ -1246,26 +1269,8 @@ mod tests {
     #[test]
     fn time_budget_stops_after_the_rows_already_accepted() {
         let (token, gen) = token_pair();
-        let clock = ManualClock::new(Duration::ZERO);
-        let clock_flag = ManualClock::new(Duration::ZERO);
-        // The walk checks the clock before pulling the next row. Set the
-        // budget as expired once three rows have been produced.
-        let seen = Cell::new(0u32);
-        let items = std::iter::from_fn(|| {
-            let n = seen.get();
-            if n >= 6 {
-                return None;
-            }
-            seen.set(n + 1);
-            if n == 3 {
-                clock_flag.set(LIST_TIME_BUDGET);
-            }
-            Some(file_item(&format!("n{n}")))
-        });
-        // Share one clock: `from_fn` and the walker must see the same cell.
-        // Rebuild with the clock the walker uses.
-        drop(items);
-        drop(clock);
+        // The walk checks the clock before pulling the next row. Expire the
+        // budget once three rows have been produced.
         let seen = Cell::new(0u32);
         let clock = ManualClock::new(Duration::ZERO);
         let items = std::iter::from_fn(|| {
@@ -1273,14 +1278,23 @@ mod tests {
             if n >= 6 {
                 return None;
             }
-            if n == 3 {
+            // `n == 2` is the third row. The walker checks the clock before
+            // the next pull, so the fourth row is not taken.
+            if n == 2 {
                 clock.set(Duration::from_secs(5));
             }
             seen.set(n + 1);
             Some(file_item(&format!("n{n}")))
         });
-        let outcome = list_items(items, &token, gen, &clock, &ListLimits::default(), ListKind::Zip)
-            .unwrap();
+        let outcome = list_items(
+            items,
+            &token,
+            gen,
+            &clock,
+            &ListLimits::default(),
+            ListKind::Zip,
+        )
+        .unwrap();
         assert!(outcome.timed_out, "{outcome:?}");
         assert_eq!(outcome.shown.len(), 3, "{outcome:?}");
         assert!(format_listing_text(&outcome).contains("Listing timed out"));
@@ -1335,8 +1349,14 @@ mod tests {
     fn empty_folder_is_zero_items() {
         let dir = tempfile::tempdir().unwrap();
         let (token, gen) = token_pair();
-        let outcome = list_directory(dir.path(), &token, gen, &zero_clock(), &ListLimits::default())
-            .unwrap();
+        let outcome = list_directory(
+            dir.path(),
+            &token,
+            gen,
+            &zero_clock(),
+            &ListLimits::default(),
+        )
+        .unwrap();
         assert!(outcome.shown.is_empty());
         assert_eq!(outcome.total, ListTotal::Exact(0));
         assert_eq!(outcome.more, More::None);
@@ -1403,11 +1423,19 @@ mod tests {
             Some(civil) => assert!(a_line.contains(&format_civil(civil)), "{a_line}"),
             None => assert!(a_line.contains(SIZE_UNKNOWN)),
         }
-        let sub = outcome.shown.iter().find(|item| item.name == "Sub").unwrap();
+        let sub = outcome
+            .shown
+            .iter()
+            .find(|item| item.name == "Sub")
+            .unwrap();
         assert!(sub.is_dir);
         assert!(sub.size.is_none());
         assert!(format_entry_line(sub).contains(SIZE_UNKNOWN));
-        let b = outcome.shown.iter().find(|item| item.name == "B.txt").unwrap();
+        let b = outcome
+            .shown
+            .iter()
+            .find(|item| item.name == "B.txt")
+            .unwrap();
         assert_eq!(b.size, Some(1));
         assert!(format_entry_line(b).contains("1 B"));
     }
@@ -1420,22 +1448,18 @@ mod tests {
         }
         let (token, gen) = token_pair();
         let expired = ManualClock::new(Duration::from_secs(5));
-        let timed = list_directory(
-            dir.path(),
-            &token,
-            gen,
-            &expired,
-            &ListLimits::default(),
-        )
-        .unwrap();
+        let timed =
+            list_directory(dir.path(), &token, gen, &expired, &ListLimits::default()).unwrap();
         assert!(timed.shown.is_empty(), "{timed:?}");
         assert!(timed.timed_out);
         assert!(format_listing_text(&timed).contains("Listing timed out"));
 
         let (token, gen) = token_pair();
-        let mut limits = ListLimits::default();
-        limits.show_cap = 2;
-        limits.scan_cap = 4;
+        let limits = ListLimits {
+            show_cap: 2,
+            scan_cap: 4,
+            ..ListLimits::default()
+        };
         let capped = list_directory(dir.path(), &token, gen, &zero_clock(), &limits).unwrap();
         assert_eq!(capped.shown.len(), 2);
         assert_eq!(capped.total, ListTotal::AtLeast(4));
@@ -1469,12 +1493,20 @@ mod tests {
         let (token, gen) = token_pair();
         let outcome =
             list_directory(root, &token, gen, &zero_clock(), &ListLimits::default()).unwrap();
-        let names: Vec<_> = outcome.shown.iter().map(|item| item.name.as_str()).collect();
+        let names: Vec<_> = outcome
+            .shown
+            .iter()
+            .map(|item| item.name.as_str())
+            .collect();
         assert!(names.contains(&"realdir"), "{names:?}");
         assert!(names.contains(&"link"), "{names:?}");
         assert!(names.contains(&"notes.txt"), "{names:?}");
         assert!(!names.contains(&"secret.txt"), "{names:?}");
-        let link_row = outcome.shown.iter().find(|item| item.name == "link").unwrap();
+        let link_row = outcome
+            .shown
+            .iter()
+            .find(|item| item.name == "link")
+            .unwrap();
         assert!(!link_row.is_dir, "symlink must not sort as a folder");
         let real_row = outcome
             .shown
